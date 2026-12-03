@@ -9,3 +9,9 @@ import "github.com/luthersystems/elps/lisp"
 func LoadIndirectForTest(b []byte, opts LoadOpts) *lisp.LVal {
 	return (&Serializer{}).loadIndirect(b, opts)
 }
+
+// LoadStringForTest exposes the loader of json:load-string, whose direct
+// decoder reads the string in place (elps#1026), for the same differential.
+func LoadStringForTest(src string, opts LoadOpts) *lisp.LVal {
+	return (&Serializer{}).loadString(src, opts)
+}
