@@ -80,7 +80,7 @@ func TestSymSlotCacheParity(t *testing.T) {
 			assert.NotZero(t, used, "the VM made no cached lookup")
 		}
 	}
-	assert.True(t, strings.Contains(vm.LoadString("u.lisp", "(app:unbound)").String(), "no-such-name"))
+	assert.Contains(t, vm.LoadString("u.lisp", "(app:unbound)").String(), "no-such-name")
 }
 
 // TestSymSlotCacheChecksBase evaluates one parsed symbol node in two

@@ -226,11 +226,12 @@ func TerminalWork(s *CallStack) int { return s.termWork }
 // SymSlotEntries reports the size of env's slot cache table and how many of
 // its entries are in use, for the slot cache tests (lisp/symslot.go).  Both
 // are zero for a VM that has made no cached lookup.
-func SymSlotEntries(env *LEnv) (size, used int) {
+func SymSlotEntries(env *LEnv) (int, int) {
 	c := env.Runtime.symSlots
 	if c == nil {
 		return 0, 0
 	}
+	used := 0
 	for _, e := range c.entries {
 		if e.sym != nil {
 			used++
