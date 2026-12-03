@@ -137,6 +137,27 @@ benchmark with a few endpoints, a VM then built about 2.2 times the values it
 read, and prewarm took 16% of the CPU. A value that few VMs read is built on
 first use, by the VMs that read it.
 
+### Slot cache for package lookups
+
+A global name in a package with a base resolves to a slot through the base
+index, a Go map from name to slot. The answer is fixed while the package
+keeps its base, so each VM keeps a slot cache (`lisp/symslot.go`,
+luthersystems/elps#1030). The cache is keyed by the address of the symbol
+node in the program, and it holds the base and the slot. A hit reads the
+slot without hashing the name.
+
+| Design choice | Why |
+|---|---|
+| One cache per VM, in `Runtime` | Parsed code is shared by every VM and by templates that reuse a parse. A field in the symbol node would be a write to shared memory from many goroutines. A VM is single-goroutine, so its cache needs no lock. |
+| A hit needs the same node and the same base | A base never changes after publication, and a sealed node never changes. |
+| An entry holds a slot, not a value | A rebind of a bound name (`set`, `set!`, `defun`) writes the VM's slot and keeps the base, and each hit reads the slot. A new name thaws the package, and a thawed package has no base, so it skips the cache. |
+| Only sealed nodes | A sealed node's name cannot change. Nodes that macros build per call would only push out useful entries. |
+| Made after 64 lookups, 32 entries, doubles up to 1024 | A VM that serves a short transaction does not pay for a table. A hot loop gets a table large enough for its call sites. |
+
+Checked builds compare every cached lookup with `Package.get` and panic on a
+difference (`symslot_elpscheck.go`), so `make test-elpscheck` is a
+differential run of the cache over the whole suite.
+
 **Walk-everything operations** (copy, republish, a full JSON dump, `help`
 over a whole package) build every value first. They stay correct but lose
 the gain.

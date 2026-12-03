@@ -446,10 +446,11 @@ func (pkg *Package) lookup(name string) (*LVal, bool) {
 	return v, ok
 }
 
-// lookupRaw is lookup without the fill: it returns lazyPending for a binding
-// a lazy plan has not materialized. It is small enough to inline, so the hot
-// callers (get) pay one comparison over the pre-lazy read; they must pass a
-// lazyPending result to lookupFill and never return it.
+// lookupRaw is lookup without the thawed-table fill.  A base slot that a
+// lazy plan has not materialized is filled here, with the slot the index
+// lookup found, so the name is hashed once.  A pending binding of a thawed
+// table comes back as lazyPending; the callers (lookup, get, getName) must
+// pass it to lookupFill and never return it.
 func (pkg *Package) lookupRaw(name string) (*LVal, bool) {
 	if pkg.base == nil {
 		v, ok := pkg.symbols[name]
@@ -459,21 +460,14 @@ func (pkg *Package) lookupRaw(name string) (*LVal, bool) {
 	if !ok {
 		return nil, false
 	}
-	if v := pkg.slotValue(i); v != nil || pkg.lazy.inst == nil {
-		return v, true
-	}
-	return lazyPending, true
+	return pkg.baseValue(i), true
 }
 
-// lookupFill materializes the binding lookup found pending.
+// lookupFill materializes the thawed binding lookupRaw found pending.
 //
 //go:noinline
 func (pkg *Package) lookupFill(name string) *LVal {
-	if pkg.base == nil {
-		return pkg.fillSymbol(name)
-	}
-	i, _ := pkg.base.index.Lookup(name)
-	return pkg.fillBaseValue(i)
+	return pkg.fillSymbol(name)
 }
 
 // symbolTable returns a copy of the binding table. Values retain their identity;
@@ -610,6 +604,11 @@ func (pkg *Package) get(k *LVal) *LVal {
 	if ok {
 		return v
 	}
+	return unboundSymbolError(k)
+}
+
+// unboundSymbolError is the error a lookup of the unbound symbol k returns.
+func unboundSymbolError(k *LVal) *LVal {
 	lerr := Errorf("unbound symbol: %v", k)
 	// Copied, not aliased: the error escapes to the evaluator (and possibly
 	// the embedder) while k remains live program state, so the two must not

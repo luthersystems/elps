@@ -222,3 +222,29 @@ const EvalMarksReused = evalMarksReused
 // TerminalWork exposes CallStack.termWork, the frames that the terminal index
 // paths of TerminalFID visit, to package lisp_test (luthersystems/elps#1009).
 func TerminalWork(s *CallStack) int { return s.termWork }
+
+// SymSlotEntries reports the size of env's slot cache table and how many of
+// its entries are in use, for the slot cache tests (lisp/symslot.go).  Both
+// are zero for a VM that has made no cached lookup.
+func SymSlotEntries(env *LEnv) (size, used int) {
+	c := env.Runtime.symSlots
+	if c == nil {
+		return 0, 0
+	}
+	for _, e := range c.entries {
+		if e.sym != nil {
+			used++
+		}
+	}
+	return len(c.entries), used
+}
+
+// SymSlotMaxEntries is the largest size of a slot cache table.
+const SymSlotMaxEntries = 1 << symSlotMaxBits
+
+// PackageHasBase reports whether package name of env still reads a template
+// base, that is, whether env has not thawed it.
+func PackageHasBase(env *LEnv, name string) bool {
+	pkg := env.Runtime.Registry.Package(name)
+	return pkg != nil && pkg.base != nil
+}

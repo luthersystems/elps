@@ -101,6 +101,11 @@ var forkRuntimeFieldPolicy = map[string]string{
 	// Work a library cached on one VM.  A new VM starts with none, so no
 	// two VMs share a cached Go value, which the cache does not lock.
 	"vmCache": "not-carried",
+	// The slot cache of one VM (symslot.go).  It is not locked, so two VMs
+	// must not share it.  A new VM starts with none and fills its own, and
+	// counts its own lookups toward making it.
+	"symSlots":       "not-carried",
+	"symSlotLookups": "not-carried",
 }
 
 // TestForkRuntimeFieldCoverage fails when Runtime grows a field nobody has

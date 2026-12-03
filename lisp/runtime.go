@@ -51,10 +51,12 @@ type Runtime struct {
 	values                 map[string]any            // Per-VM value settings; see SetSettingValue.
 	vmValues               *vmValueTable             // Per-VM Lisp values; see SetVMValue.
 	vmCache                map[any]any               // Go values a library cached on this VM; see SetVMCache.
+	symSlots               *symSlotCache             // Package lookups this VM has resolved; see lisp/symslot.go.
 	conditionParents       map[string]conditionEntry // The hierarchy from DefineCondition; see conditionParentsShared.
 	marks                  evalMarks                 // Trampoline marks this VM reuses; see lisp/evalmarks.go.
 	conditionStack         []*LVal
 	callLists              callLists     // Free call lists of this VM; see lisp/calllist.go.
+	symSlotLookups         int           // Package lookups made before symSlots exists; see symSlotWarmup.
 	MaxValueDepth          int           // Optional limit for iterative value walks (zero uses MaxValueDepth).
 	MaxAlloc               int           // Per-operation allocation size cap (0 = use default). Not cumulative.
 	MaxMacroExpansionDepth int           // Maximum macro expansion iterations (0 = use default).

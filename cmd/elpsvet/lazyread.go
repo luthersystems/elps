@@ -45,7 +45,7 @@ var lazyTableFunctions = map[string]string{
 	"Package.slotValue":          "raw slot read for filling accessors and thaw/putSlot only; reads shared descriptors until private storage exists, preserving nil for pending bindings",
 	"Package.ensureBaseValues":   "initializes private storage from shared descriptors; indexed bindings stay nil for the filling accessors, and the storage never escapes this package",
 	"Package.symbol":             "the filling accessor for thawed bindings: replaces a lazyPending entry before returning it",
-	"Package.lookupRaw":          "returns a materialized binding or lazyPending, never nil for an unmaterialized slot; its callers (lookup, get) send lazyPending to lookupFill",
+	"Package.lookupRaw":          "fills an unmaterialized base slot through baseValue and returns a thawed table's lazyPending unchanged; its callers (lookup, get, getName) send lazyPending to lookupFill",
 	"Package.fillSymbol":         "the out-of-line fill behind Package.symbol: materializes one lazyPending binding",
 	"Package.fillBaseValue":      "the out-of-line fill behind Package.baseValue: materializes one nil base slot",
 	"sortedmap.Get":              "inlines the lazyPending check and calls sortedmap.entry to fill before returning",
