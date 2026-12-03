@@ -1155,7 +1155,10 @@ func builtinArrayOf(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 				if mustPropagate(r) {
 					return r
 				}
-				if r.IsNil() {
+				// Any result that is not an error is a match, as for
+				// s:is?: s:has-key passes with its key name, not ()
+				// (luthersystems/elps#1028).
+				if !r.IsError() {
 					matched = true
 					break
 				}
@@ -1296,7 +1299,9 @@ func builtinHasKey(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 			if mustPropagate(r) {
 				return r
 			}
-			if r.IsNil() {
+			// Any result that is not an error is a match: see
+			// builtinArrayOf.
+			if !r.IsError() {
 				matched = true
 				break
 			}
@@ -1350,7 +1355,9 @@ func builtinMayHaveKey(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 			if mustPropagate(r) {
 				return r
 			}
-			if r.IsNil() {
+			// Any result that is not an error is a match: see
+			// builtinArrayOf.
+			if !r.IsError() {
 				matched = true
 				break
 			}

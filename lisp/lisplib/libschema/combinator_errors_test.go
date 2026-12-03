@@ -176,3 +176,39 @@ func TestCombinatorsPropagateErrorsThatAreNotTypeFailures(t *testing.T) {
 		}
 	}
 }
+
+// TestCombinatorsMatchAnyResultThatIsNotAnError checks that s:of, s:has-key
+// and s:may-have-key take any result of the constraint they hold that is not
+// an error as a match, as s:is?, s:not, s:when and s:map-of do.  s:has-key
+// and s:may-have-key return the key name when they pass, for
+// s:no-other-keys, so these three used to reject every value that a nested
+// s:has-key or s:may-have-key accepted (luthersystems/elps#1028).
+func TestCombinatorsMatchAnyResultThatIsNotAnError(t *testing.T) {
+	cases := []struct {
+		expr string
+		// cond is the condition of the result, or "" when the value passes.
+		cond string
+	}{
+		{`(s:validate (s:of (s:has-key "a" s:int)) (vector (sorted-map "a" 1)))`, ""},
+		{`(s:validate (s:of (s:may-have-key "a" s:int)) (list (sorted-map "a" 1) (sorted-map)))`, ""},
+		{`(s:validate (s:has-key "k" (s:has-key "a" s:int)) (sorted-map "k" (sorted-map "a" 1)))`, ""},
+		{`(s:validate (s:may-have-key "k" (s:has-key "a" s:int)) (sorted-map "k" (sorted-map "a" 1)))`, ""},
+		{`(s:is? (vector (sorted-map "a" 1)) (s:of (s:has-key "a" s:int)))`, ""},
+		// A nested check that fails still fails the combinator.
+		{`(s:validate (s:of (s:has-key "a" s:int)) (vector (sorted-map "b" 1)))`, libschema.WrongType},
+		{`(s:validate (s:has-key "k" (s:has-key "a" s:int)) (sorted-map "k" (sorted-map "a" "x")))`, libschema.WrongType},
+		{`(s:validate (s:may-have-key "k" (s:has-key "a" s:int)) (sorted-map "k" (sorted-map)))`, libschema.WrongType},
+	}
+	for _, c := range cases {
+		t.Run(c.expr, func(t *testing.T) {
+			res := newSchemaEnv(t).LoadString("case.lisp", c.expr)
+			if c.cond == "" {
+				require.False(t, res.IsError(), "got %v", res)
+				require.NotEqual(t, lisp.Bool(false).String(), res.String(), "s:is? said no")
+				return
+			}
+			require.Equal(t, lisp.LError, res.Type, "got %v", res)
+			require.Equal(t, c.cond, res.Str, "got %v", res)
+		})
+	}
+}
