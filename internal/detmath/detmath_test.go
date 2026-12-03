@@ -98,6 +98,16 @@ func two(f func(x, y float64) float64, x, y [2]float64) func(*rand.Rand, *digest
 	}
 }
 
+// seed returns the seed of the golden case called name: the first 8 bytes
+// of the SHA-256 of the name.  It comes from the name, not from the case's
+// place in the list, so adding, removing or moving a case leaves the inputs
+// of every other case, and so its want, as they were.  Renaming a case
+// changes its inputs and its want.
+func seed(name string) uint64 {
+	sum := sha256.Sum256([]byte(name))
+	return binary.LittleEndian.Uint64(sum[:8])
+}
+
 // TestGolden pins the results of each function: the first 16 hex digits of
 // the SHA-256 of its results over a seeded sweep of inputs.  CI runs it on
 // arm64, on amd64 at GOAMD64=v1 and v3, and on 386, so a result that
@@ -106,13 +116,13 @@ func two(f func(x, y float64) float64, x, y [2]float64) func(*rand.Rand, *digest
 // results of every program that calls it: for substrate, a coordinated
 // upgrade of every peer.
 func TestGolden(t *testing.T) {
-	for i, tc := range []struct {
+	for _, tc := range []struct {
 		name string
 		want string
 		run  func(*rand.Rand, *digest)
 	}{
-		{"Exp", "1327ddf85fa8bda3", one(Exp, [2]float64{-746, 710}, [2]float64{-2, 2})},
-		{"Log", "b9249e7ce047ef37", one(Log, [2]float64{0, 1e6}, [2]float64{0.5, 2})},
+		{"Exp", "526a6bc0e501ed12", one(Exp, [2]float64{-746, 710}, [2]float64{-2, 2})},
+		{"Log", "622b2baa50d5a005", one(Log, [2]float64{0, 1e6}, [2]float64{0.5, 2})},
 		// The amounts of money in cents up to 1000.00: the review that
 		// found the CPU split counted it in these.
 		{"Log cents", "aec4c39f3fc9cfbb", func(_ *rand.Rand, d *digest) {
@@ -120,24 +130,24 @@ func TestGolden(t *testing.T) {
 				d.put(Log(float64(i+1) / 100))
 			}
 		}},
-		{"Log1p", "6711435086016c50", one(Log1p, [2]float64{-1, 10})},
-		{"Sin", "78de79d6a96b391d", one(Sin, [2]float64{-1e3, 1e3})},
-		{"Cos", "76a6a2ce983f177f", one(Cos, [2]float64{-1e3, 1e3})},
-		{"Tan", "8831e1dbac9f6dd2", one(Tan, [2]float64{-1e3, 1e3})},
-		{"Sinh", "46bcf0091ad1d508", one(Sinh, [2]float64{-30, 30})},
-		{"Cosh", "1d25a22034805067", one(Cosh, [2]float64{-30, 30})},
-		{"Tanh", "78014da122ddd695", one(Tanh, [2]float64{-30, 30})},
-		{"Asin", "8ff7234d96256fc0", one(Asin, [2]float64{-1, 1})},
-		{"Acos", "0cc6d47da0c15c38", one(Acos, [2]float64{-1, 1})},
-		{"Atan", "017c93ea0feecf56", one(Atan, [2]float64{-100, 100})},
-		{"Asinh", "22e324ad715f0d42", one(Asinh, [2]float64{-1e3, 1e3})},
-		{"Acosh", "d6a0ea808b5c9cb0", one(Acosh, [2]float64{1, 1e3})},
-		{"Atanh", "e3bef0ef8d5ae534", one(Atanh, [2]float64{-1, 1})},
-		{"Atan2", "5402990f9abd4d17", two(Atan2, [2]float64{-100, 100}, [2]float64{-100, 100})},
-		{"Pow", "e52b3ba2d0d4f5b2", two(Pow, [2]float64{0, 100}, [2]float64{-50, 50})},
+		{"Log1p", "5f035c9909e74058", one(Log1p, [2]float64{-1, 10})},
+		{"Sin", "4c0f4dc0d289d168", one(Sin, [2]float64{-1e3, 1e3})},
+		{"Cos", "c2bb5bae0654cf28", one(Cos, [2]float64{-1e3, 1e3})},
+		{"Tan", "eecfb0d9edc96aee", one(Tan, [2]float64{-1e3, 1e3})},
+		{"Sinh", "7f0529a2a883e773", one(Sinh, [2]float64{-30, 30})},
+		{"Cosh", "e2f56af15af0fff1", one(Cosh, [2]float64{-30, 30})},
+		{"Tanh", "5b48b61207633c7e", one(Tanh, [2]float64{-30, 30})},
+		{"Asin", "80569f4a389d04b6", one(Asin, [2]float64{-1, 1})},
+		{"Acos", "96e976797f43d38a", one(Acos, [2]float64{-1, 1})},
+		{"Atan", "5858d1924a5bf01c", one(Atan, [2]float64{-100, 100})},
+		{"Asinh", "dd9f8255344fdb95", one(Asinh, [2]float64{-1e3, 1e3})},
+		{"Acosh", "f5f4de310d2744d7", one(Acosh, [2]float64{1, 1e3})},
+		{"Atanh", "6fbd0e70a6b3f865", one(Atanh, [2]float64{-1, 1})},
+		{"Atan2", "3fa5389e679f31af", two(Atan2, [2]float64{-100, 100}, [2]float64{-100, 100})},
+		{"Pow", "9b78cb11faf16581", two(Pow, [2]float64{0, 100}, [2]float64{-50, 50})},
 		// A negative base needs a whole exponent, which takes Pow's
 		// repeated squaring path.
-		{"Pow whole exponent", "350eafb45d428400", func(r *rand.Rand, d *digest) {
+		{"Pow whole exponent", "68c71d9fc1de7b72", func(r *rand.Rand, d *digest) {
 			for range sweep {
 				d.put(Pow(uniform(r, -100, 100), math.Trunc(uniform(r, -40, 40))))
 			}
@@ -145,7 +155,7 @@ func TestGolden(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := &digest{h: sha256.New()}
-			tc.run(rand.New(rand.NewPCG(uint64(i), 0x9e3779b97f4a7c15)), d) //nolint:gosec // G404: a fixed seed gives every machine the same inputs, so the hashes can be pinned; nothing here is secret
+			tc.run(rand.New(rand.NewPCG(seed(tc.name), 0x9e3779b97f4a7c15)), d) //nolint:gosec // G404: a fixed seed gives every machine the same inputs, so the hashes can be pinned; nothing here is secret
 			if got := hex.EncodeToString(d.h.Sum(nil))[:16]; got != tc.want {
 				t.Errorf("results of %d inputs hash to %s, want %s", d.n, got, tc.want)
 			}

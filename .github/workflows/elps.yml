@@ -257,20 +257,25 @@ jobs:
       # Canonical and typed JSON must be byte-identical on every machine: the same
       # golden corpus the Linux job checks, on windows/amd64 and windows/386
       # (32-bit int). The full libjson suite also compiles on 386.
+      #
+      # bash, not the default pwsh. pwsh goes on past a program that fails
+      # and reports the exit code of the last command only, so when this
+      # step ran under pwsh and ended with `go env -u GOARCH`, which always
+      # succeeds, a failing go test above it still passed the step. bash
+      # (-e) fails the step at the first failing command. GOARCH is set for
+      # the one command, as in the step below, rather than with `go env -w`
+      # and `go env -u`, which bash would not reach after a failure.
       - name: Canonical and typed JSON golden corpus (amd64, 386)
+        shell: bash
         run: |
           go test -count=1 ./lisp/lisplib/libjson/typedgolden/
-          go env -w GOARCH=386
-          go test -count=1 ./lisp/lisplib/libjson/typedgolden/
-          go env -u GOARCH
+          GOARCH=386 go test -count=1 ./lisp/lisplib/libjson/typedgolden/
 
       # The math functions and pow must give the same bits on every CPU
       # (internal/detmath).  lint-and-test checks their golden results on
       # arm64.  This checks them on amd64, at GOAMD64=v3, where the compiler
       # fuses a multiply into an add as it does on arm64, and on 386.  bash,
-      # not the default pwsh, so that the first failing command fails the
-      # step: pwsh goes on past a failing program and reports the exit code
-      # of the last command.
+      # for the reason given on the step above.
       - name: Deterministic math golden (amd64, amd64 v3, 386)
         shell: bash
         run: |

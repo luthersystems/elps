@@ -4951,13 +4951,19 @@ else
 fi
 
 # Keep the byte freeze exercised on ARM64, Windows amd64 and Windows 386.
+# The Windows step must run under bash, as the deterministic math step
+# below must: under pwsh, which reports the exit code of the last command
+# only, a failing go test passed the step because a command after it
+# succeeded.
 GOLDEN_LINUX_JOB="$(sed -n '/^  lint-and-test:/,/^  build-windows:/p' "$ELPS_YML")"
 GOLDEN_WINDOWS_JOB="$(sed -n '/^  build-windows:/,/^  json-386:/p' "$ELPS_YML")"
+GOLDEN_WINDOWS_STEP="$(sed -n '/- name: Canonical and typed JSON golden corpus/,/^$/p' <<<"$GOLDEN_WINDOWS_JOB")"
 GOLDEN_386_JOB="$(sed -n '/^  json-386:/,/^  [a-z][a-z0-9-]*:$/p' "$ELPS_YML")"
 if grep -q 'runs-on: ubuntu-24.04-arm' <<<"$GOLDEN_LINUX_JOB" \
 	&& grep -q 'run: make test' <<<"$GOLDEN_LINUX_JOB" \
-	&& [ "$(grep -Fc 'go test -count=1 ./lisp/lisplib/libjson/typedgolden/' <<<"$GOLDEN_WINDOWS_JOB")" -eq 2 ] \
-	&& grep -q 'go env -w GOARCH=386' <<<"$GOLDEN_WINDOWS_JOB" \
+	&& grep -q 'shell: bash' <<<"$GOLDEN_WINDOWS_STEP" \
+	&& grep -Eq '^ +go test -count=1 \./lisp/lisplib/libjson/typedgolden/$' <<<"$GOLDEN_WINDOWS_STEP" \
+	&& grep -Eq '^ +GOARCH=386 go test -count=1 \./lisp/lisplib/libjson/typedgolden/$' <<<"$GOLDEN_WINDOWS_STEP" \
 	&& grep -q "GOARCH: '386'" <<<"$GOLDEN_386_JOB" \
 	&& grep -q "go test -count=1 -run 'Canonize|Typed|Canonical' ./lisp/lisplib/libjson/..." <<<"$GOLDEN_386_JOB" \
 	&& grep -Eq '^    needs: \[.*\bjson-386\b.*\]' "$ELPS_YML"; then
