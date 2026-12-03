@@ -80,3 +80,42 @@ func BenchmarkEvalParsedCallHeavy(b *testing.B) {
 		runCallHeavy(b, env, call)
 	})
 }
+
+// BenchmarkHigherOrderCalls measures the builtins that call a function per
+// element (map, foldl, select, stable-sort) over 1000 elements, with a Lisp
+// function and with a builtin that drops its list.  Each of those calls
+// takes its argument list from the VM's free lists (callValueFunction1 and
+// callValueFunction2 in lisp/env.go), so the benchmark gate sees an
+// allocation per call coming back.
+func BenchmarkHigherOrderCalls(b *testing.B) {
+	for _, tc := range []struct{ name, form string }{
+		{"map-lambda", `(map 'list (lambda (x) (* x 2)) xs)`},
+		{"map-builtin", `(map 'list to-string xs)`},
+		{"foldl-lambda", `(foldl (lambda (acc x) (+ acc x)) 0 xs)`},
+		{"foldl-builtin", `(foldl + 0 xs)`},
+		{"select-lambda", `(select 'list (lambda (x) (= 0 (mod x 2))) xs)`},
+		{"stable-sort-builtin", `(stable-sort < (reverse 'list xs))`},
+		{"stable-sort-key", `(stable-sort < (reverse 'list xs) (lambda (x) (- x)))`},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			env := lisp.NewEnv(nil)
+			env.Runtime.Reader = parser.NewReader()
+			if rc := lisp.InitializeUserEnv(env); rc.Type == lisp.LError {
+				b.Fatal(rc)
+			}
+			if rc := env.LoadString("setup.lisp", `(set 'xs (make-sequence 0 1000))`); rc.Type == lisp.LError {
+				b.Fatal(rc)
+			}
+			exprs, err := env.Runtime.Reader.Read("call", strings.NewReader(tc.form))
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				if v := env.Eval(exprs[0]); v.Type == lisp.LError {
+					b.Fatal(v)
+				}
+			}
+		})
+	}
+}

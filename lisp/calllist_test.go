@@ -95,6 +95,37 @@ func TestCallListReuseKeepsResults(t *testing.T) {
 			(defun two (a b) (list a b))
 			(set 'r (handler-bind ((condition (lambda (c &rest _) 'caught))) (two 1)))
 			(list r (two 1 2))`, "'('caught '(1 2))"},
+		{"the higher-order builtins", `
+			(defun sq (x) (* x x))
+			(defun sum-to (n acc) (if (= n 0) acc (sum-to (- n 1) (+ acc n))))
+			(set 'adders (map 'list (lambda (n) (lambda (x) (+ x n))) '(1 2 3)))
+			(list
+				(map 'list sq '(1 2 3))
+				(map 'vector (lambda (x) (list x x)) '(1 2))
+				(map 'list (lambda (f) (f 10)) adders)
+				(map 'list (lambda (xs) (map 'list sq xs)) '((1 2) (3)))
+				(map 'list (lambda (n) (sum-to n 0)) '(3 4))
+				(foldl (lambda (acc x) (cons x acc)) '() '(1 2 3))
+				(foldr (lambda (x acc) (cons x acc)) '() '(1 2 3))
+				(foldl + 0 '(1 2 3 4))
+				(select 'list (lambda (x) (> x 1)) '(1 2 3))
+				(reject 'list (lambda (x) (> x 1)) '(1 2 3))
+				(select 'list nil? '(1 () 2))
+				(stable-sort < (list 3 1 2))
+				(stable-sort > (list 3 1 2) (lambda (x) (- x))))`,
+			"'('(1 4 9) (vector '(1 1) '(2 2)) '(11 12 13) '('(1 4) '(9)) '(6 10) '(3 2 1) '(1 2 3) 10 '(2 3) '(1) '(()) '(1 2 3) '(1 2 3))"},
+		{"higher-order builtins with a function that keeps its list", `
+			(list
+				(map 'list list '(1 2))
+				(map 'list (lambda (&rest xs) xs) '(3 4))
+				(foldl (lambda (&rest xs) xs) 0 '(5 6)))`,
+			"'('('(1) '(2)) '('(3) '(4)) '('(0 5) 6))"},
+		{"an error in a higher-order call does not disturb the next call", `
+			(defun sq (x) (* x x))
+			(set 'r (handler-bind ((condition (lambda (c &rest _) 'caught)))
+				(map 'list (lambda (x) (error 'boom x)) '(1 2))))
+			(list r (map 'list sq '(4)) (foldl + 0 '(1 2)))`,
+			"'('caught '(16) 3)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := newCallSemanticsEnv(t)
@@ -122,4 +153,53 @@ func TestCallListReuseInTemplateVMs(t *testing.T) {
 		got := vm.LoadString("calllist_test.lisp", `(fib 15)`)
 		require.Equal(t, "610", got.String())
 	}
+}
+
+// panicArg is a host builtin, marked DropsArgList, that panics.
+type panicArg struct{}
+
+func (panicArg) Name() string                               { return "panic-arg" }
+func (panicArg) Formals() *lisp.LVal                        { return lisp.Formals("x") }
+func (panicArg) Docstring() string                          { return "Panics." }
+func (panicArg) Eval(_ *lisp.LEnv, _ *lisp.LVal) *lisp.LVal { panic("host bug") }
+
+// A Go panic in a function that a higher-order builtin calls with a reused
+// list is an internal-panic, as it was with a fresh list, both inside an
+// evaluation and through the public LEnv.MapSeq outside one.  The call that
+// recovers the panic is the one that took the list, so the panic does not
+// unwind past it into the Go caller.
+func TestCallListPanicInHigherOrderCall(t *testing.T) {
+	newEnv := func(t *testing.T) *lisp.LEnv {
+		env := newCallSemanticsEnv(t)
+		env.AddBuiltins(true, lisp.DropsArgList(panicArg{}))
+		return env
+	}
+
+	t.Run("in an evaluation", func(t *testing.T) {
+		env := newEnv(t)
+		for _, src := range []string{
+			`(map 'list panic-arg '(1 2))`,
+			`(select 'list panic-arg '(1 2))`,
+			`(stable-sort < (list 2 1) panic-arg)`,
+		} {
+			got := env.LoadString("t.lisp", src)
+			assert.True(t, lisp.IsInternalPanic(got), "%s: got %v, want internal-panic", src, got)
+		}
+		assert.Equal(t, "3", env.LoadString("t.lisp", `(+ 1 2)`).String())
+	})
+
+	t.Run("through LEnv.MapSeq", func(t *testing.T) {
+		env := newEnv(t)
+		fn := env.GetGlobal(lisp.Symbol("panic-arg"))
+		var v *lisp.LVal
+		var err error
+		require.NotPanics(t, func() {
+			v, err = env.MapSeq(lisp.SeqList, fn, lisp.QExpr([]*lisp.LVal{lisp.Int(1)}))
+		})
+		require.Error(t, err)
+		assert.Nil(t, v)
+		assert.True(t, lisp.IsInternalPanic(lisp.Error(err)), "got %v, want internal-panic", err)
+		assert.Empty(t, env.Runtime.Stack.Frames, "the panic left frames on the stack")
+		assert.Equal(t, "3", env.LoadString("t.lisp", `(+ 1 2)`).String())
+	})
 }
