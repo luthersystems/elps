@@ -53,20 +53,33 @@ func TestLoadCacheKeyMemoSameLengthDifferentContent(t *testing.T) {
 	}
 }
 
+// BenchmarkLoadCacheKeyRepeat measures the memo's hit path: the lookup and
+// the compare with the memo's copy.  Building src and the first call, which
+// hashes src and copies it into the memo, come before b.ResetTimer.  In the
+// measured loop that setup, about 1.3 MB, was divided by b.N, so B/op moved
+// with the iteration count the harness picked and the benchmark gate read a
+// run with fewer iterations as an allocation regression
+// (luthersystems/elps#1029).
 func BenchmarkLoadCacheKeyRepeat(b *testing.B) {
 	src := []byte(strings.Repeat("(defun f (x) (+ x 1))\n", 20000)) // ~430 KB
 	resetLoadCacheKeyMemo()
+	memoLoadCacheKey("bench.lisp", "bench.lisp", loadKeySource{readerID: "rid", byLoc: true, src: src})
 	b.SetBytes(int64(len(src)))
 	b.ReportAllocs()
+	b.ResetTimer()
 	for range b.N {
 		memoLoadCacheKey("bench.lisp", "bench.lisp", loadKeySource{readerID: "rid", byLoc: true, src: src})
 	}
 }
 
+// BenchmarkLoadCacheKeyNoMemo measures a full key derivation.  Building src
+// comes before b.ResetTimer, for the reason given on
+// BenchmarkLoadCacheKeyRepeat.
 func BenchmarkLoadCacheKeyNoMemo(b *testing.B) {
 	src := []byte(strings.Repeat("(defun f (x) (+ x 1))\n", 20000))
 	b.SetBytes(int64(len(src)))
 	b.ReportAllocs()
+	b.ResetTimer()
 	for range b.N {
 		loadCacheKey("bench.lisp", "bench.lisp", loadKeySource{readerID: "rid", byLoc: true, src: src})
 	}
