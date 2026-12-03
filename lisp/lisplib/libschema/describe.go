@@ -115,8 +115,41 @@ func literals(vs []*lisp.LVal) []descValue {
 	return out
 }
 
+// describeMemoStart is how many descriptions s:describe builds before it
+// begins to keep them by identity.  It is lisp/sharing.go's
+// sharedWalkBudget, for the same reason: a validator can hold one constraint
+// along many paths, and a walk that builds the description once per path
+// does 2^D work for D constructor calls.  On a tree the memo is never hit,
+// so the result is what the tree walk builds.  On a DAG past the budget a
+// constraint reached again gets the description built for it the first
+// time, so the result shares that subtree as the validator does.  A program
+// that changes such a result in place (assoc!) sees the sharing, as with the
+// value walkers; the docstring tells it to copy first.  A map that refused
+// assoc! would hide the sharing, but elps has no such map, and the memo is
+// reached only by a validator that holds thousands of constraints along
+// shared paths.
+const describeMemoStart = 4096
+
+// describer builds the description s:describe returns.  Each description it
+// builds is a level of a native walk (lisp.LEnv.EnterNative): the walk is
+// as deep as the validator, and a chain of a million (s:not ...) would
+// otherwise overflow the Go stack (luthersystems/elps#1025).
+type describer struct {
+	env   *lisp.LEnv
+	memo  map[*schemaDesc]*lisp.LVal // descriptions kept by identity, past describeMemoStart
+	built int                        // descriptions built
+}
+
 // lval returns d as a sorted map.  Fields that d does not use are left out.
-func (d *schemaDesc) lval() *lisp.LVal {
+func (w *describer) lval(d *schemaDesc) *lisp.LVal {
+	if m, ok := w.memo[d]; ok {
+		return m
+	}
+	err := w.env.EnterNative()
+	defer w.env.LeaveNative()
+	if err != nil {
+		return lisp.Error(err)
+	}
 	m := lisp.MapOf("op", d.op)
 	if d.name != "" {
 		m.MapSetLVal(lisp.String("name"), lisp.String(d.name))
@@ -137,9 +170,20 @@ func (d *schemaDesc) lval() *lisp.LVal {
 	if len(d.children) > 0 {
 		cells := make([]*lisp.LVal, 0, len(d.children))
 		for _, c := range d.children {
-			cells = append(cells, c.lval())
+			cv := w.lval(c)
+			if cv.IsError() {
+				return cv
+			}
+			cells = append(cells, cv)
 		}
 		m.MapSetLVal(lisp.String("children"), lisp.Vector(cells))
+	}
+	w.built++
+	if w.built > describeMemoStart {
+		if w.memo == nil {
+			w.memo = make(map[*schemaDesc]*lisp.LVal)
+		}
+		w.memo[d] = m
 	}
 	return m
 }
@@ -150,7 +194,8 @@ func builtinDescribe(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 	if !isValidator(v) {
 		return env.ErrorConditionf(BadArgs, "describe: %s is not a schema validator", v.Type.String())
 	}
-	return descOf(v).lval()
+	w := describer{env: env}
+	return w.lval(descOf(v))
 }
 
 // builtinMapOf is s:map-of: a constraint on a sorted map whose every key

@@ -2550,6 +2550,26 @@ its validator as a global under the caller's own name; it was removed
 caller's package. See `lisp/lisplib/libschema/README.md` for the full list of
 types and constraints.
 
+A validator applies the constraints it holds inside one call, and each of
+them applies the ones it holds, so one call can apply far more constraints
+than the program built: a validator that holds the one before it twice,
+nested 30 deep, applies 2^30 of them, and so does `(s:of (s:of ...))` over a
+vector that holds one vector twice at each level. Every check that applies a
+validator (`s:validate`, `s:is?`, `s:as`, a typed argument, a record's
+fields) therefore counts one unit for each constraint it applies. Past 2^20
+units in one call, each further unit is charged as one evaluation step, so a
+`WithMaxSteps` or step budget stops the call with `step-limit-exceeded` or
+`step-budget-exceeded`. The call also checks the evaluation's deadline as it
+goes, and stops with `context-cancelled` once it has passed. A call below
+the allowance, which is every ordinary one, costs exactly the steps it
+always did. Each constraint applied is also a level of evaluation nesting
+(see Stack Height, Nesting and Tail-Call Limits below), so a validator nested
+deeper than `MaxEvalNesting` raises `eval-nesting-exceeded` instead of
+overflowing the Go stack. `s:describe` counts its levels the same way, and
+once it has built 4096 descriptions it builds each constraint's description
+only once: the description of a validator that holds one constraint along
+many paths shares that part, as the validator does (elps#1025).
+
 ### User packages
 
 For packages outside of the standard library it in recommended that names use a
@@ -3804,6 +3824,11 @@ raises a catchable `eval-nesting-exceeded` condition:
 (handler-bind ((eval-nesting-exceeded (lambda (c &rest args) 'too-deep)))
     (nest 800000))
 ```
+
+A builtin that recurses in Go through the values it holds counts each level
+against the same limit, because its levels use the same Go stack: a schema
+validator counts each constraint it applies, and Lisp code that a validator
+calls (a record's `:check`) nests on top of those levels.
 
 **Tail-call iterations** count turns per **contiguous tail-call sequence**
 at a single stack frame. The counter resets when that call returns; a new

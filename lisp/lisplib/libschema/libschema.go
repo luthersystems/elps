@@ -173,7 +173,10 @@ var builtins = []lisp.LBuiltinDef{
 	lisp.DropsArgList(libutil.FunctionDoc("validate", lisp.Formals("type", "input"), builtinValidate,
 		`Validates input against a type validator function (created by
 		make-validator). Returns nil on success or an error with a
-		condition string describing the validation failure.`)),
+		condition string describing the validation failure. Each
+		constraint applied counts one level against the evaluation
+		nesting limit, and each one past the first 1048576 of a call is
+		charged one evaluation step.`)),
 	libutil.FunctionDoc("len", lisp.Formals("allowed-value"), literalConstraint("len", builtinLen),
 		`Returns a constraint that checks if the length of the input
 		equals allowed-value. Works with strings, bytes, and arrays.`),
@@ -265,7 +268,11 @@ var builtins = []lisp.LBuiltinDef{
 		base type, key, literal values and the definitions of the
 		constraints it holds. Lint, the LSP and checks against other
 		type systems read a schema back through it. A validator built
-		in Go with NewValidator describes itself as "opaque".`)),
+		in Go with NewValidator describes itself as "opaque". Once it
+		has built 4096 descriptions, describe builds the description of
+		a constraint the validator holds along many paths only once, and
+		the result shares it: a change made in place to one path of such
+		a result shows on the others, so copy it before changing it.`)),
 }
 
 // This is the `s:validate` keyword. It checks its input matches the type
@@ -584,6 +591,19 @@ func applyConstraint(env *lisp.LEnv, constraint *lisp.LVal, input *lisp.LVal) *l
 	// re-wrapping it as "not a constraint" would hide the real cause.
 	if constraint.IsError() {
 		return constraint
+	}
+	// Each constraint applied is a level of a native walk
+	// (lisp.LEnv.EnterNative).  A validator recurses in Go through the
+	// constraints it holds, and it can hold one along many paths, as a value
+	// can hold one container: so one validation could apply 2^D constraints
+	// in one step, past its step limit and its deadline, or recurse deep
+	// enough to overflow the Go stack (luthersystems/elps#1025).  A
+	// validation that applies at most a million constraints keeps its step
+	// count.
+	err := env.EnterNative()
+	defer env.LeaveNative()
+	if err != nil {
+		return lisp.Error(err)
 	}
 	if t, ok := lispTypeOf(constraint); ok {
 		return validateRecordValue(env, t.desc, t.caps, input)
