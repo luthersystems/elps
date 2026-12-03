@@ -3278,6 +3278,10 @@ The function `ignore-errors` will perform the same task.
 (ignore-errors (call-function x y z))  ; evaluates to () if any error occurs.
 ```
 
+Like `try`, it never drops a condition that stops an evaluation:
+`internal-panic`, `step-limit-exceeded`, `step-budget-exceeded` and
+`context-cancelled` propagate.
+
 It is worth saying again, and louder, that **the use of ignore-errors is
 greatly discouraged in general**.  If you must attempt to handle errors in lisp
 code try to use handler-bind.
@@ -3308,7 +3312,7 @@ Rules:
 * `try` drops the errors that `ignore-errors` drops. The same warning
   applies: it also drops a typo such as an unbound symbol. Run `elps lint`,
   and keep each guarded form small.
-* It never drops `internal-panic`, `step-limit-exceeded`,
+* Neither drops `internal-panic`, `step-limit-exceeded`,
   `step-budget-exceeded` or `context-cancelled`. These conditions stop an
   evaluation, and a fallback does not turn a stop into a value.
 * The side effects of a form that signals stay.
@@ -3388,7 +3392,9 @@ change.
    its name as the error's condition and its data as the error's cells.
 6. **`ignore-errors` returns `()`** on any ordinary error, the last value
    otherwise, and `()` with no body. A caught error and a body that returned
-   `()` look the same.
+   `()` look the same. A condition that stops an evaluation is not ordinary:
+   `internal-panic`, `step-limit-exceeded`, `step-budget-exceeded` and
+   `context-cancelled` propagate.
    **`try` returns the first value that does not signal**, and lets the last
    form's error propagate. A returned `()` is a success.
 7. **`with-cleanup` never catches.** It returns the body value, runs its
@@ -3643,7 +3649,8 @@ so with a deadline.
 
 If the context is cancelled or its deadline expires during evaluation, a
 `context-cancelled` condition is raised. The cancelled context also prevents
-evaluation of a matching `handler-bind` handler or cleanup form. Handle this
+evaluation of a matching `handler-bind` handler or cleanup form, and
+`ignore-errors` and `try` let the condition propagate. Handle this
 failure at the Go entry point; naming the condition in Lisp does not restore
 the context or reserve time for recovery code.
 
@@ -3680,6 +3687,8 @@ steps as usual.
 When the limit is reached, a `step-limit-exceeded` condition is raised.
 An error handler or cleanup form shares that exhausted budget and cannot
 continue evaluating Lisp until the host starts a new top-level evaluation.
+`ignore-errors` and `try` let the condition propagate, as they do
+`step-budget-exceeded` (below).
 
 A step limit also bounds loops which neither recurse nor tail-call; stack
 limits cannot see such loops. Cancellation is checked at their evaluation
