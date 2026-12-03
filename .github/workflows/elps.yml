@@ -264,6 +264,20 @@ jobs:
           go test -count=1 ./lisp/lisplib/libjson/typedgolden/
           go env -u GOARCH
 
+      # The math functions and pow must give the same bits on every CPU
+      # (internal/detmath).  lint-and-test checks their golden results on
+      # arm64.  This checks them on amd64, at GOAMD64=v3, where the compiler
+      # fuses a multiply into an add as it does on arm64, and on 386.  bash,
+      # not the default pwsh, so that the first failing command fails the
+      # step: pwsh goes on past a failing program and reports the exit code
+      # of the last command.
+      - name: Deterministic math golden (amd64, amd64 v3, 386)
+        shell: bash
+        run: |
+          go test -count=1 ./internal/detmath/ ./lisp/lisplib/libmath/
+          GOAMD64=v3 go test -count=1 ./internal/detmath/ ./lisp/lisplib/libmath/
+          GOARCH=386 go test -count=1 ./internal/detmath/ ./lisp/lisplib/libmath/
+
   json-386:
     name: Canonical and typed JSON (386)
     runs-on: windows-latest

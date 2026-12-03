@@ -5,6 +5,7 @@ package libmath
 import (
 	"math"
 
+	"github.com/luthersystems/elps/internal/detmath"
 	"github.com/luthersystems/elps/lisp"
 	"github.com/luthersystems/elps/lisp/lisplib/internal/libutil"
 )
@@ -26,7 +27,8 @@ func LoadPackage(env *lisp.LEnv) *lisp.LVal {
 		return e
 	}
 	env.SetPackageDoc(`Mathematical functions: trigonometry, logarithms, exponents, absolute
-		value, floor/ceiling, and mathematical constants (pi, inf).`)
+		value, floor/ceiling, and mathematical constants (pi, inf). Each
+		function gives the same result on every CPU.`)
 	env.PutGlobal(lisp.Symbol("pi"), lisp.Float(math.Pi))
 	env.SetSymbolDoc("pi", "The ratio of a circle's circumference to its diameter (3.14159...).")
 	env.PutGlobal(lisp.Symbol("inf"), lisp.Float(math.Inf(1)))
@@ -156,35 +158,42 @@ func builtinFloor(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 	return lisp.Float(math.Floor(x.Float))
 }
 
+// The functions below that round their result call internal/detmath, not
+// Go's math package.  Go's math gives a different last bit on amd64 and on
+// arm64 for some inputs, and an ELPS program can run on machines that must
+// agree to the bit: substrate's endorsing peers, for one.  detmath gives
+// one result on every CPU.  Sqrt, ceil, floor and abs are exact on every
+// CPU, so they stay on math.
+
 var builtinLog = lisp.Func2E(func(_ *lisp.LEnv, b, x float64) (float64, error) {
-	return math.Log(x) / math.Log(b), nil
+	return detmath.Log(x) / detmath.Log(b), nil
 })
 
 var builtinSqrt = realFunc(math.Sqrt).builtin()
 
-var builtinExp = realFunc(math.Exp).builtin()
+var builtinExp = realFunc(detmath.Exp).builtin()
 
-var builtinLn = realFunc(math.Log).builtin()
+var builtinLn = realFunc(detmath.Log).builtin()
 
-var builtinSin = realFunc(math.Sin).builtin()
+var builtinSin = realFunc(detmath.Sin).builtin()
 
-var builtinSinh = realFunc(math.Sinh).builtin()
+var builtinSinh = realFunc(detmath.Sinh).builtin()
 
-var builtinAsin = realFunc(math.Asin).builtin()
+var builtinAsin = realFunc(detmath.Asin).builtin()
 
-var builtinAsinh = realFunc(math.Asinh).builtin()
+var builtinAsinh = realFunc(detmath.Asinh).builtin()
 
-var builtinCos = realFunc(math.Cos).builtin()
+var builtinCos = realFunc(detmath.Cos).builtin()
 
-var builtinCosh = realFunc(math.Cosh).builtin()
+var builtinCosh = realFunc(detmath.Cosh).builtin()
 
-var builtinAcos = realFunc(math.Acos).builtin()
+var builtinAcos = realFunc(detmath.Acos).builtin()
 
-var builtinAcosh = realFunc(math.Acosh).builtin()
+var builtinAcosh = realFunc(detmath.Acosh).builtin()
 
-var builtinTan = realFunc(math.Tan).builtin()
+var builtinTan = realFunc(detmath.Tan).builtin()
 
-var builtinTanh = realFunc(math.Tanh).builtin()
+var builtinTanh = realFunc(detmath.Tanh).builtin()
 
 // builtinAtan does not have the same signature as other trigonometric
 // functions and must be implemented specially.
@@ -197,15 +206,15 @@ func builtinAtan(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 		return env.Errorf("argument is not a number: %v", x.Type)
 	}
 	if q.IsNil() {
-		return lisp.Float(math.Atan(toFloat(x)))
+		return lisp.Float(detmath.Atan(toFloat(x)))
 	}
 	if !q.IsNumeric() {
 		return env.Errorf("second argument is not a number: %v", q.Type)
 	}
-	return lisp.Float(math.Atan2(toFloat(x), toFloat(q)))
+	return lisp.Float(detmath.Atan2(toFloat(x), toFloat(q)))
 }
 
-var builtinAtanh = realFunc(math.Atanh).builtin()
+var builtinAtanh = realFunc(detmath.Atanh).builtin()
 
 // realFunc is a function of the real number line (potentially with special
 // cases for NaN and -Inf/+Inf)

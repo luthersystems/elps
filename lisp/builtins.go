@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/luthersystems/elps/internal/detmath"
 )
 
 // LBuiltin is a function that executes a lisp function.
@@ -584,9 +586,10 @@ var (
 			`Returns true if numeric values a and b are equal.`},
 		{"pow", Formals("a", "b"), builtinPow,
 			`Returns a raised to the power b. Returns int when both args are
-			ints and b >= 0; otherwise returns float. Raises an error containing
-			"integer overflow" if the integer result does not fit int.
-			A zero exponent returns 1, including (pow 0 0).`},
+			ints and b >= 0; otherwise returns float, the same on every CPU.
+			Raises an error containing "integer overflow" if the integer
+			result does not fit int. A zero exponent returns 1, including
+			(pow 0 0).`},
 		{"mod", Formals("a", "b"), builtinMod,
 			`Returns the remainder of integer division a mod b. Both
 			arguments must be ints. A zero b raises an error with the message
@@ -4393,7 +4396,9 @@ func builtinPow(env *LEnv, args *LVal) *LVal {
 		}
 		return v
 	}
-	return Float(math.Pow(toFloat(a), toFloat(b)))
+	// detmath.Pow, not math.Pow, so that a float result is the same on
+	// every CPU (see internal/detmath).
+	return Float(detmath.Pow(toFloat(a), toFloat(b)))
 }
 
 // powInt raises a to the b-th power, reporting overflow for integer results.
@@ -4405,7 +4410,7 @@ func powInt(a, b int) *LVal {
 		return SharedInt(1)
 	}
 	if b < 0 {
-		return Float(math.Pow(float64(a), float64(b)))
+		return Float(detmath.Pow(float64(a), float64(b)))
 	}
 	atob := 1
 	base := a

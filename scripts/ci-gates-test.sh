@@ -4966,6 +4966,24 @@ else
 	bad "canonical/typed golden corpus lost cross-platform CI coverage"
 fi
 
+# Keep the deterministic math golden (internal/detmath) exercised on ARM64,
+# where `make test` runs it, and on Windows amd64 at GOAMD64=v1 and v3 and on
+# 386.  A result that depends on the CPU fails only on a CPU that CI runs, so
+# a workflow edit that drops one of these would let such a result through
+# with every check green.  The step must run under bash: pwsh goes on past a
+# failing go test and reports the exit code of the last command.
+DETMATH_STEP="$(sed -n '/- name: Deterministic math golden/,/^$/p' <<<"$GOLDEN_WINDOWS_JOB")"
+if grep -q 'runs-on: ubuntu-24.04-arm' <<<"$GOLDEN_LINUX_JOB" \
+	&& grep -q 'run: make test' <<<"$GOLDEN_LINUX_JOB" \
+	&& grep -q 'shell: bash' <<<"$DETMATH_STEP" \
+	&& grep -Eq '^ +go test -count=1 \./internal/detmath/ \./lisp/lisplib/libmath/$' <<<"$DETMATH_STEP" \
+	&& grep -Eq '^ +GOAMD64=v3 go test -count=1 \./internal/detmath/ \./lisp/lisplib/libmath/$' <<<"$DETMATH_STEP" \
+	&& grep -Eq '^ +GOARCH=386 go test -count=1 \./internal/detmath/ \./lisp/lisplib/libmath/$' <<<"$DETMATH_STEP"; then
+	ok "deterministic math golden runs on ARM64 and on Windows amd64 (v1, v3) and 386"
+else
+	bad "deterministic math golden lost cross-CPU CI coverage (internal/detmath)"
+fi
+
 echo
 echo "=========================================================================="
 echo "ci-gates-test: ${pass} passed, ${fail} failed"
