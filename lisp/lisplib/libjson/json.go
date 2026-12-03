@@ -1170,7 +1170,20 @@ func (s *Serializer) LoadStringBuiltin(env *lisp.LEnv, args *lisp.LVal) *lisp.LV
 	}
 	opts := s.loadOpts(env, stringNums, exactInts)
 	opts.Strict = lisp.True(args.KeyArg(4))
-	return s.attachStack(env, s.LoadWith([]byte(js.Str), opts))
+	return s.attachStack(env, s.loadString(js.Str, opts))
+}
+
+// loadString is LoadWith for a document held in a string.  The direct
+// decoder reads a short document in place (see loadDirectString); every
+// other document is copied to bytes, as LoadWith needs.
+func (s *Serializer) loadString(src string, opts LoadOpts) *lisp.LVal {
+	if opts.Typed || opts.Strict || len(src) > directShareMax {
+		return s.LoadWith([]byte(src), opts)
+	}
+	if v, ok := loadDirectString(src, opts); ok {
+		return v
+	}
+	return s.loadIndirect([]byte(src), opts)
 }
 
 // GoValue converts v to its natural representation in Go.  Quotes are ignored

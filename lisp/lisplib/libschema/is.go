@@ -57,6 +57,24 @@ func isTypeFailure(lerr *lisp.LVal) bool {
 	return !lisp.IsInternalPanic(lerr) && (lerr.Str == WrongType || lerr.Str == FailedConstraint)
 }
 
+// mustPropagate reports whether r, what a constraint returned, is an error
+// that a combinator must return as it is.  The other errors are answers.
+//
+// s:not, the guard of s:when, s:of, s:has-key, s:may-have-key and s:map-of
+// read a failed constraint as an answer: s:not passes, s:when skips its
+// clause, and the others try the next type or report a wrong type.  As for
+// s:is?, only a type failure is an answer.  Any other error does not say
+// whether the value matches: a condition that stops the evaluation (a
+// recovered Go panic, the step limit or budget, a cancelled context), a
+// value that is not a type, or a condition a record's :check raises itself.
+// These combinators used to read every error as an answer.  A stop then
+// came back as a pass or a wrong-type, which ignore-errors and try drop,
+// and a recovered Go panic is not raised again, so the evaluation went on
+// over what the panic left half done (luthersystems/elps#1024).
+func mustPropagate(r *lisp.LVal) bool {
+	return r.IsError() && !isTypeFailure(r)
+}
+
 // builtinIs is s:is?.
 func builtinIs(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 	if len(args.Cells) < 2 {

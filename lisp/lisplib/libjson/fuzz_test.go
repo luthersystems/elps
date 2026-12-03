@@ -67,6 +67,9 @@ func FuzzLoadJSON(f *testing.F) {
 		`{"a":` + strings.Repeat("[", 200),
 		"\x00",
 		`{"a":"` + strings.Repeat("x", 1024) + `"}`,
+		// The direct decoder checks this grammar itself (elps#1026).
+		"-01", "1.e2", "[1}", `{"a":1]`, "\"a\x01b\"", `"\u12g4"`, `"\`, "\ufeff1",
+		" \t\n\r[ 1 , { \"a\" : [ true , null ] } ] ",
 	}
 	for _, s := range seeds {
 		for _, mode := range stringNumberModes() {
@@ -514,10 +517,19 @@ func bareJSONInteger(data []byte) (string, bool) {
 // errors, condition and message).
 func assertDirectMatchesIndirect(t *testing.T, data []byte, opts libjson.LoadOpts) {
 	t.Helper()
-	got := libjson.LoadWith(data, opts)
 	want := libjson.LoadIndirectForTest(data, opts)
-	if got.Type != want.Type || got.Str != want.Str || got.String() != want.String() {
-		t.Fatalf("direct and indirect decoders disagree (opts %+v) on %q\n--- direct ---\n%s\n--- indirect ---\n%s",
-			opts, data, got, want)
+	// The direct decoder reads the bytes LoadWith takes and, in place, the
+	// string json:load-string holds (elps#1026).
+	for _, c := range []struct {
+		input string
+		got   *lisp.LVal
+	}{
+		{"bytes", libjson.LoadWith(data, opts)},
+		{"string", libjson.LoadStringForTest(string(data), opts)},
+	} {
+		if c.got.Type != want.Type || c.got.Str != want.Str || c.got.String() != want.String() {
+			t.Fatalf("direct (%s) and indirect decoders disagree (opts %+v) on %q\n--- direct ---\n%s\n--- indirect ---\n%s",
+				c.input, opts, data, c.got, want)
+		}
 	}
 }

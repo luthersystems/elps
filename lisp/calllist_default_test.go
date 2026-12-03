@@ -5,6 +5,7 @@
 package lisp_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/luthersystems/elps/elpsutil"
@@ -90,4 +91,31 @@ func TestCallListRuleIsDecidedOncePerCall(t *testing.T) {
 	require.Equal(t, "2", env.LoadString("t.lisp", `(id (detach))`).String())
 	assert.Equal(t, free, lisp.CallListsFree(env.Runtime),
 		"a call list built under a debugger was returned")
+}
+
+// map, foldl, foldr, select, reject and stable-sort call their function
+// with a reused list when reusesCallList accepts it, so a call of a Lisp
+// function or of a builtin that drops its list allocates no list.  Before
+// the reuse, each call built a list, and a builtin's binding copied it: over
+// 100 elements, the forms below made 455, 303 and 4054 allocations.
+func TestHigherOrderCallsReuseTheirLists(t *testing.T) {
+	env := newCallSemanticsEnv(t)
+	require.NotEqual(t, lisp.LError, env.LoadString("t.lisp", `
+		(defun id (x) x)
+		(set 'xs (make-sequence 0 100))
+		(set 'ys (reverse 'list xs))`).Type)
+	for _, tc := range []struct {
+		src string
+		max float64
+	}{
+		{`(foldl + 0 xs)`, 100},
+		{`(map 'list id xs)`, 150},
+		{`(stable-sort < (copy ys))`, 300},
+	} {
+		form, err := env.Runtime.Reader.Read("t.lisp", strings.NewReader(tc.src))
+		require.NoError(t, err)
+		require.NotEqual(t, lisp.LError, env.Eval(form[0]).Type)
+		allocs := testing.AllocsPerRun(20, func() { env.Eval(form[0]) })
+		assert.LessOrEqual(t, allocs, tc.max, "%s allocates a list per call again", tc.src)
+	}
 }

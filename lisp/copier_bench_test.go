@@ -96,6 +96,14 @@ func benchSortedMap(b *testing.B, shape string, n int) *lisp.LVal {
 			}
 		}
 		return m
+	case "symbol":
+		m := lisp.SortedMap()
+		for i := range n {
+			if rc := m.MapSetLVal(lisp.Symbol(fmt.Sprintf("k%05d", i)), lisp.String(fmt.Sprintf("v%05d", i))); rc.Type == lisp.LError {
+				b.Fatalf("set: %v", rc)
+			}
+		}
+		return m
 	case "custom":
 		kv := make(map[string]*lisp.LVal, n)
 		for i := range n {
@@ -117,9 +125,10 @@ func benchSortedMap(b *testing.B, shape string, n int) *lisp.LVal {
 //
 // The `scalar` shape is the common one and the one the leaf scan is for; the
 // `nested` shape forces the sort on the stock arm; `custom` forces it on the
-// generic Entries arm.
+// generic Entries arm.  The `symbol` shape is `scalar` with symbol keys, so
+// the copy also copies the key-type table (keyTables.withTypes).
 func BenchmarkCopySortedMap(b *testing.B) {
-	for _, shape := range []string{"scalar", "nested", "custom"} {
+	for _, shape := range []string{"scalar", "symbol", "nested", "custom"} {
 		for _, n := range []int{64, 512} {
 			b.Run(fmt.Sprintf("%s/%d", shape, n), func(b *testing.B) {
 				m := benchSortedMap(b, shape, n)

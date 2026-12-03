@@ -129,3 +129,32 @@ func BenchmarkLoadSizes(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkLoadString measures the loader of json:load-string, which reads a
+// document of up to 32 KiB in place and decodes its strings as substrings of
+// it (elps#1026), and copies a larger one to bytes first.
+func BenchmarkLoadString(b *testing.B) {
+	docs := []struct {
+		name string
+		doc  string
+	}{
+		{"small", benchLoadDocument},
+		{"medium", string(benchRecords(20))},
+		{"large", string(benchRecords(4000))},
+	}
+	for _, d := range docs {
+		for _, m := range []struct {
+			name string
+			opts libjson.LoadOpts
+		}{
+			{"default", libjson.LoadOpts{}},
+			{"stringNumbers", libjson.LoadOpts{StringNumbers: true}},
+			{"exactIntegers", libjson.LoadOpts{ExactIntegers: true}},
+		} {
+			b.Run(d.name+"/"+m.name, func(b *testing.B) {
+				b.SetBytes(int64(len(d.doc)))
+				benchLoad(b, func([]byte) *lisp.LVal { return libjson.LoadStringForTest(d.doc, m.opts) })
+			})
+		}
+	}
+}

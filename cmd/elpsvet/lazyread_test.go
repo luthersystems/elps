@@ -22,7 +22,7 @@ func TestLazyTableAllowlist(t *testing.T) {
 		"Package.baseValue", "Package.symbol", "Package.fillSymbol", "Package.lookupRaw", "Package.fillBaseValue", "sortedmap.Get", "sortedmap.getString", "Package.materializeSymbols",
 		"Package.slotValue", "Package.ensureBaseValues",
 		"sortedmap.entry", "sortedmap.forceAll", "sortedmap.discardPending", "Package.reserve",
-		"Package.symbolTable", "Package.thaw", "sortedmap.Entries", "sortedmap.copyInto", "sortedmap.entriesWithInts", "setTemplateFrameSortedMap",
+		"Package.symbolTable", "Package.thaw", "sortedmap.Entries", "sortedmap.copyInto", "sortedmap.clone", "sortedmap.entriesWithInts", "setTemplateFrameSortedMap",
 		"LVal.AppendSortedPairs", "LVal.AppendMapKeyPairs", "LVal.mapRange", "copier.mapData", "templateInventory.mapData",
 		"templateCompiler.mapData", "templateCompiler.packageDescriptor", "admitPackage",
 		"sortedmap.Set", "sortedmap.Del", "sortedmap.Len", "sortedmap.Keys", "sortedmap.keysWithInts", "LVal.mapKeyRange", "sortedmap.emptyLike",

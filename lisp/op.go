@@ -143,9 +143,11 @@ var langSpecialOps = []*langBuiltin{
 	{"ignore-errors", Formals(VarArgSymbol, "exprs"), opIgnoreErrors,
 		`Evaluates body forms sequentially. If any form signals an error,
 		evaluation stops and () is returned instead of propagating the
-		error. Returns the last value if no error occurs. The
-		internal-panic condition is not suppressed: a Go panic recovered
-		from host code signals a defect in that code, so it propagates.`},
+		error. Returns the last value if no error occurs. The conditions
+		that stop an evaluation are never suppressed and always
+		propagate: internal-panic (a Go panic recovered from host code,
+		which signals a defect in that code), step-limit-exceeded,
+		step-budget-exceeded and context-cancelled.`},
 	{"try", Formals(VarArgSymbol, "exprs"), opTry,
 		`Evaluates exprs in order and returns the value of the first one
 		that does not signal an error. When an expr signals, its error is
@@ -1344,12 +1346,16 @@ func opIgnoreErrors(env *LEnv, args *LVal) *LVal {
 	for _, c := range args.Cells {
 		val = env.Eval(c)
 		if val.IsError() {
-			if IsInternalPanic(val) {
-				// A recovered Go panic is a host-code bug, not a program
-				// condition.  Swallowing it would hide the defect and let
-				// evaluation continue over unknown state.  IsInternalPanic
-				// (not a name comparison) so a lisp-forged 'internal-panic
-				// stays containable.
+			// ignore-errors drops what try drops (tryCatches).  A
+			// recovered Go panic is a host-code bug, not a program
+			// condition: swallowing it would hide the defect and let
+			// evaluation continue over unknown state.  The step limit,
+			// the step budget and context cancellation stop the
+			// evaluation.  They are sticky, so the next step raises them
+			// again, but when this form was the evaluation's last step
+			// nothing did, and the stop came back as () in place of the
+			// error (luthersystems/elps#1022).
+			if !tryCatches(env.Runtime, val) {
 				return val
 			}
 			return Nil()
@@ -1366,11 +1372,11 @@ func opIgnoreErrors(env *LEnv, args *LVal) *LVal {
 // correct but needs one nested lambda per fallback, and each lambda costs a
 // closure and extra evaluation steps, which a host with a step limit counts.
 //
-// try catches the same errors as ignore-errors, with one difference: it
-// also lets the conditions that stop an evaluation propagate (tryCatches).
-// Today the evaluator raises a stop again on the next step, so a fallback
-// after a stop fails too.  try does not depend on that: it returns the
-// first stop error unchanged, and runs no fallback code after a stop.
+// try catches the same errors as ignore-errors (tryCatches): it lets the
+// conditions that stop an evaluation propagate.  The evaluator raises a
+// stop again on the next step, so a fallback after a stop would fail too.
+// try does not depend on that: it returns the first stop error unchanged,
+// and runs no fallback code after a stop.
 func opTry(env *LEnv, args *LVal) *LVal {
 	if len(args.Cells) == 0 {
 		return Nil()
@@ -1392,13 +1398,13 @@ func opTry(env *LEnv, args *LVal) *LVal {
 }
 
 // tryCatches reports whether try drops error val and goes on to the next
-// expr.  It refuses a recovered Go panic, as ignore-errors does
-// (IsInternalPanic is not forgeable by lisp, so a lisp-raised
-// 'internal-panic stays catchable).  It also refuses the step limit, the
-// step budget and context cancellation, and any condition a program
-// defines under one of them, as handler-bind would match it.  These are
-// matched by name, so a program can raise one with error; it then
-// propagates, which is safe, because propagating is the default.
+// expr, and whether ignore-errors drops it and returns ().  It refuses a
+// recovered Go panic (IsInternalPanic is not forgeable by lisp, so a
+// lisp-raised 'internal-panic stays catchable).  It also refuses the step
+// limit, the step budget and context cancellation, and any condition a
+// program defines under one of them, as handler-bind would match it.
+// These are matched by name, so a program can raise one with error; it
+// then propagates, which is safe, because propagating is the default.
 func tryCatches(rt *Runtime, val *LVal) bool {
 	if IsInternalPanic(val) {
 		return false

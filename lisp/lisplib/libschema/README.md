@@ -613,6 +613,12 @@ Lint checks: `record-set-outside-method`, `record-type-binding`,
 * Handling validation failure smoothly is best achieved by wrapping in `handler-bind` and looking for the error values
   from the validation library. In particular you should not bind to `condition` as you will miss `bad-args` errors that 
   show errors in your type definition at run time.
+* One validation applies every constraint its validator reaches, along every path. A validator that holds the one
+  before it twice, nested D deep, applies 2^D constraints, and so does a value that holds one container twice at each
+  level. Each constraint applied is a unit of work: past 2^20 units in one call each further unit costs one evaluation
+  step, so a step limit or step budget stops the call, and so does a context deadline. Each one is also a level of
+  evaluation nesting, so a validator nested deeper than `MaxEvalNesting` raises `eval-nesting-exceeded`
+  ([#1025](https://github.com/luthersystems/elps/issues/1025)).
 
 
 

@@ -3,6 +3,7 @@
 package libschema_test
 
 import (
+	"strconv"
 	"testing"
 
 	"github.com/luthersystems/elps/lisp"
@@ -95,6 +96,50 @@ func TestSchemaNumericConstraintsRejectNaN(t *testing.T) {
 		res := validate(t, env, "s:number", tc.constraint, tc.input)
 		assert.Equal(t, tc.pass, res.IsNil(), "%s %s: %v", tc.constraint, tc.input, res)
 	}
+}
+
+// s:gt, s:gte, s:lt and s:lte compared every pair as floats, so two ints
+// past 2^53 closer than the float spacing compared equal: (s:lte
+// 1764750000000000000), a nanosecond timestamp, accepted a value 100 ns
+// past it (luthersystems/elps#1023).  They now give the answer of >, >=, <
+// and <=, which compare two ints exactly and any other pair as floats, so
+// the core comparison is the reference for every bound and input here.
+func TestSchemaNumericBoundsMatchCoreComparisons(t *testing.T) {
+	env := newSchemaEnv(t)
+	const ns = 1764750000000000000 // a multiple of 256, so exact as a float
+	bounds := []string{
+		"9007199254740992", "-9007199254740992", strconv.FormatInt(ns, 10), "1", "1.5",
+		"9007199254740992.0", "9223372036854775807",
+	}
+	inputs := []string{
+		"9007199254740992", "9007199254740993", "9007199254740991",
+		"-9007199254740993", strconv.FormatInt(ns, 10), strconv.FormatInt(ns+100, 10), strconv.FormatInt(ns-100, 10),
+		"9007199254740993.0", "9223372036854775806", "1", "2", "1.5", "0.5",
+	}
+	for _, c := range []struct{ schema, core string }{
+		{"s:gt", ">"}, {"s:gte", ">="}, {"s:lt", "<"}, {"s:lte", "<="},
+	} {
+		for _, b := range bounds {
+			for _, in := range inputs {
+				want := env.LoadString("test", "("+c.core+" "+in+" "+b+")")
+				require.False(t, want.IsError(), "%v", want)
+				got := validate(t, env, "s:number", "("+c.schema+" "+b+")", in)
+				require.True(t, got.IsNil() || got.Str == "failed-constraint", "%v", got)
+				assert.Equal(t, want.String() == "true", got.IsNil(),
+					"(%s %s) on %s: %v", c.schema, b, in, got)
+			}
+		}
+	}
+
+	// s:gte prints both values as floats, as it always has.  Two ints that
+	// are equal as floats print as ints, or the message would show the
+	// same number twice.
+	res := validate(t, env, "s:int", "(s:gte 10)", "5")
+	assert.Equal(t, "Supplied value 5 was less than the allowed value 10", (*lisp.ErrorVal)(res).ErrorMessage())
+	res = validate(t, env, "s:int", "(s:gte 2000000)", "1234567")
+	assert.Equal(t, "Supplied value 1.234567e+06 was less than the allowed value 2e+06", (*lisp.ErrorVal)(res).ErrorMessage())
+	res = validate(t, env, "s:int", "(s:gte 9007199254740993)", "9007199254740992")
+	assert.Equal(t, "Supplied value 9007199254740992 was less than the allowed value 9007199254740993", (*lisp.ErrorVal)(res).ErrorMessage())
 }
 
 // s:is-truthy documents "non-empty arrays/maps/bytes" as truthy, but tested

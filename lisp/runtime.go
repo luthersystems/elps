@@ -65,11 +65,13 @@ type Runtime struct {
 	evalNesting            int           // Current recursion depth of LEnv.eval (the Go-stack guard).
 	evalNestingSetting     int           // MaxEvalNesting used to derive evalNestingLimit.
 	evalNestingLimit       int           // Cached positive cap; zero means not yet resolved.
+	nativeDepth            int           // Levels of native walks in progress; see EnterNative.
 	maxSteps               int64         // Per-evaluation step limit (0 = unlimited).
 	steps                  int64         // Steps consumed by the current top-level evaluation.
 	totalSteps             int64         // Steps consumed by all completed top-level evaluations.
 	stepBudget             int64         // Shared step budget spanning top-level evaluations (0 = unlimited); see SetStepBudget.
 	stepBudgetUsed         int64         // Steps charged against stepBudget since it was last set or reset.
+	nativeWork             int64         // Units of work the current outermost native walk has done; see EnterNative.
 	numenv                 atomicCounter
 	numsym                 atomicCounter
 	closures               atomicCounter // Closures created so far; let* reads it to learn whether an initializer could have captured its scope.

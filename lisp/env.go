@@ -2426,6 +2426,71 @@ func (env *LEnv) callValueFunction(fun, args *LVal) *LVal {
 	return env.FunCall(fun, args)
 }
 
+// funCallOwned is FunCall for an argument list from the VM's free call
+// lists (lisp/calllist.go): the call owns the list, so a builtin that drops
+// its list takes it as it is (bindOwned) instead of a copy.  It keeps
+// FunCall's evaluation bookkeeping and its Go panic boundary.  The public
+// LEnv.MapSeq reaches it outside any evaluation, and a host builtin that
+// panics there must come back as internal-panic, as it does through
+// FunCall, not unwind into the Go caller.
+func (env *LEnv) funCallOwned(fun, args *LVal) *LVal {
+	defer env.Runtime.beginEval()()
+	var result *LVal
+	func() {
+		defer env.recoverPanic(&result)
+		result = env.funCall(env.evalCtx, fun, args, true)
+	}()
+	return result
+}
+
+// callValueFunction1 is callValueFunction for a call with the one argument
+// a.  map, select, reject and stable-sort's key call a function once per
+// element, and each call used to build a fresh argument list, which a host
+// builtin's binding then copied again.  When reusesCallList accepts fun,
+// the list comes from the VM's free lists and goes back after the call, as
+// the list of a call form does.  It stays out when the call ends in
+// internal-panic, which is what a Go panic becomes: the panic may have
+// left the list anywhere.  Any other function gets a fresh list, as
+// before.  The step, the context check and the result are the same on both
+// paths.
+func (env *LEnv) callValueFunction1(fun, a *LVal) *LVal {
+	if lerr := env.checkLimits(env.evalCtx); lerr != nil {
+		return lerr
+	}
+	if reusesCallList(env.Runtime, fun) {
+		fargs, back := env.Runtime.callLists.get(1)
+		cells := back[:1:1]
+		cells[0] = a
+		fargs.Cells = cells //elps:mutates a call list callLists.get just took off this Runtime's free lists, which nothing else holds
+		res := env.funCallOwned(fun, fargs)
+		if !IsInternalPanic(res) {
+			env.returnCallList(res, fargs, back)
+		}
+		return res
+	}
+	return env.FunCall(fun, Cells{a}.List())
+}
+
+// callValueFunction2 is callValueFunction1 for a call with the two
+// arguments a and b: foldl, foldr and stable-sort's comparison.
+func (env *LEnv) callValueFunction2(fun, a, b *LVal) *LVal {
+	if lerr := env.checkLimits(env.evalCtx); lerr != nil {
+		return lerr
+	}
+	if reusesCallList(env.Runtime, fun) {
+		fargs, back := env.Runtime.callLists.get(2)
+		cells := back[:2:2]
+		cells[0], cells[1] = a, b
+		fargs.Cells = cells //elps:mutates a call list callLists.get just took off this Runtime's free lists, which nothing else holds
+		res := env.funCallOwned(fun, fargs)
+		if !IsInternalPanic(res) {
+			env.returnCallList(res, fargs, back)
+		}
+		return res
+	}
+	return env.FunCall(fun, Cells{a, b}.List())
+}
+
 // EvalContext evaluates v with the given context.  If ctx is cancelled or
 // its deadline expires during evaluation, a CondContextCancelled error is
 // returned.
