@@ -4,6 +4,7 @@
 package libschema
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"regexp"
@@ -141,24 +142,28 @@ var builtins = []lisp.LBuiltinDef{
 		Example: (s:in "red" "green" "blue").`),
 	libutil.FunctionDoc("gt", lisp.Formals("allowed-value"), literalConstraint("gt", builtinGreaterThan),
 		`Returns a constraint that checks if the input is strictly
-		greater than allowed-value. Works with numeric types. NaN never
-		satisfies a numeric constraint, and a NaN allowed-value is an
-		error.`),
+		greater than allowed-value. Works with numeric types, and
+		compares as the core comparisons do: two ints exactly, any other
+		pair as floats. NaN never satisfies a numeric constraint, and a
+		NaN allowed-value is an error.`),
 	libutil.FunctionDoc("gte", lisp.Formals("allowed-value"), literalConstraint("gte", builtinGreaterThanOrEqual),
 		`Returns a constraint that checks if the input is greater than
-		or equal to allowed-value. Works with numeric types. NaN never
-		satisfies a numeric constraint, and a NaN allowed-value is an
-		error.`),
+		or equal to allowed-value. Works with numeric types, and
+		compares as the core comparisons do: two ints exactly, any other
+		pair as floats. NaN never satisfies a numeric constraint, and a
+		NaN allowed-value is an error.`),
 	libutil.FunctionDoc("lt", lisp.Formals("allowed-value"), literalConstraint("lt", builtinLessThan),
 		`Returns a constraint that checks if the input is strictly less
-		than allowed-value. Works with numeric types. NaN never
-		satisfies a numeric constraint, and a NaN allowed-value is an
-		error.`),
+		than allowed-value. Works with numeric types, and
+		compares as the core comparisons do: two ints exactly, any other
+		pair as floats. NaN never satisfies a numeric constraint, and a
+		NaN allowed-value is an error.`),
 	libutil.FunctionDoc("lte", lisp.Formals("allowed-value"), literalConstraint("lte", builtinLessThanOrEqual),
 		`Returns a constraint that checks if the input is less than or
-		equal to allowed-value. Works with numeric types. NaN never
-		satisfies a numeric constraint, and a NaN allowed-value is an
-		error.`),
+		equal to allowed-value. Works with numeric types, and
+		compares as the core comparisons do: two ints exactly, any other
+		pair as floats. NaN never satisfies a numeric constraint, and a
+		NaN allowed-value is an error.`),
 	libutil.FunctionDoc("positive", lisp.Formals(), literalConstraint("positive", builtinPositive),
 		`Returns a constraint that checks if the input is strictly
 		greater than zero. NaN is neither positive nor negative.`),
@@ -927,19 +932,48 @@ func builtinLenLessThanOrEqual(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 	return lenConstraint(env, args, func(length, comparison int) bool { return length > comparison })
 }
 
+// numBound is the bound of a numeric comparison constraint.  It keeps an
+// int bound as an int, so that order can compare it with an int input
+// exactly.
+type numBound struct {
+	f     float64 // the bound as a float
+	i     int     // the bound, when it is an int
+	isInt bool    // whether the bound is an int
+}
+
 // numericBound returns the bound of a numeric comparison constraint.  NaN is
 // refused when the constraint is built: every comparison with NaN is false,
 // and the checks below fail only when a comparison is true, so (s:gt NaN)
 // used to accept every input.
-func numericBound(env *lisp.LEnv, v *lisp.LVal) (float64, *lisp.LVal) {
+func numericBound(env *lisp.LEnv, v *lisp.LVal) (numBound, *lisp.LVal) {
 	f, ok := lisp.GoFloat64(v)
 	if !ok {
-		return 0, env.ErrorConditionf(FailedConstraint, "You cannot compare %v to a number", v)
+		return numBound{}, env.ErrorConditionf(FailedConstraint, "You cannot compare %v to a number", v)
 	}
 	if math.IsNaN(f) {
-		return 0, env.ErrorConditionf(FailedConstraint, "You cannot compare a number to NaN")
+		return numBound{}, env.ErrorConditionf(FailedConstraint, "You cannot compare a number to NaN")
 	}
-	return f, nil
+	if v.Type == lisp.LInt {
+		return numBound{f: f, i: v.Int, isInt: true}, nil
+	}
+	return numBound{f: f}, nil
+}
+
+// order returns -1, 0 or +1 as the bound is less than, equal to or greater
+// than input.  It compares as <, <=, > and >= do: two ints exactly, any
+// other pair as floats.  Until luthersystems/elps#1023 the constraints
+// compared every pair as floats, and two ints past 2^53 that differ by less
+// than the float spacing compared equal: (s:lte 1764750000000000000), a
+// nanosecond timestamp, accepted a value 100 ns past it.
+func (b numBound) order(input *lisp.LVal) (int, *lisp.LVal) {
+	f, lerr := numericInput(input)
+	if lerr != nil {
+		return 0, lerr
+	}
+	if b.isInt && input.Type == lisp.LInt {
+		return cmp.Compare(b.i, input.Int), nil
+	}
+	return cmp.Compare(b.f, f), nil
 }
 
 // numericInput returns the value a numeric constraint compares.  NaN is
@@ -971,17 +1005,17 @@ func arrayHasElements(v *lisp.LVal) bool {
 
 // Checks value is greater than specified value
 func builtinGreaterThan(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
-	comparison, lerr := numericBound(env, args.Cells[0])
+	bound, lerr := numericBound(env, args.Cells[0])
 	if lerr != nil {
 		return lerr
 	}
 	// NB these aren't normal functions - they aren't looking for an array of args
 	return newValidator(env, lisp.Formals("input"), func(env *lisp.LEnv, input, _ *lisp.LVal) *lisp.LVal {
-		compareTo, lerr := numericInput(input)
+		order, lerr := bound.order(input)
 		if lerr != nil {
 			return lerr
 		}
-		if comparison >= compareTo {
+		if order >= 0 {
 			return lisp.ErrorConditionf(FailedConstraint, "Supplied value was less than the allowed value")
 		}
 		return lisp.Nil()
@@ -990,18 +1024,28 @@ func builtinGreaterThan(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 
 // Checks value is greater or equal than specified value
 func builtinGreaterThanOrEqual(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
-	comparison, lerr := numericBound(env, args.Cells[0])
+	bound, lerr := numericBound(env, args.Cells[0])
 	if lerr != nil {
 		return lerr
 	}
 	// NB these aren't normal functions - they aren't looking for an array of args
 	return newValidator(env, lisp.Formals("input"), func(env *lisp.LEnv, input, _ *lisp.LVal) *lisp.LVal {
-		compareTo, lerr := numericInput(input)
+		order, lerr := bound.order(input)
 		if lerr != nil {
 			return lerr
 		}
-		if comparison > compareTo {
-			return lisp.ErrorConditionf(FailedConstraint, "Supplied value %v was less than the allowed value %v", compareTo, comparison)
+		if order > 0 {
+			// The message prints both values as floats, as it always has.
+			// Two that are equal as floats fail only since order compares
+			// ints exactly, and both are ints: print them as ints, or the
+			// message would show the same number twice.  order has checked
+			// that input is a number.
+			compareTo, _ := lisp.GoFloat64(input)
+			got, allowed := any(compareTo), any(bound.f)
+			if compareTo == bound.f {
+				got, allowed = input.Int, bound.i
+			}
+			return lisp.ErrorConditionf(FailedConstraint, "Supplied value %v was less than the allowed value %v", got, allowed)
 		}
 		return lisp.Nil()
 	})
@@ -1009,17 +1053,17 @@ func builtinGreaterThanOrEqual(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 
 // Checks value is less than specified value
 func builtinLessThan(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
-	comparison, lerr := numericBound(env, args.Cells[0])
+	bound, lerr := numericBound(env, args.Cells[0])
 	if lerr != nil {
 		return lerr
 	}
 	// NB these aren't normal functions - they aren't looking for an array of args
 	return newValidator(env, lisp.Formals("input"), func(env *lisp.LEnv, input, _ *lisp.LVal) *lisp.LVal {
-		compareTo, lerr := numericInput(input)
+		order, lerr := bound.order(input)
 		if lerr != nil {
 			return lerr
 		}
-		if comparison <= compareTo {
+		if order <= 0 {
 			return lisp.ErrorConditionf(FailedConstraint, "Supplied value was greater than the allowed value")
 		}
 		return lisp.Nil()
@@ -1028,17 +1072,17 @@ func builtinLessThan(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 
 // Checks value is less than or equal specified value
 func builtinLessThanOrEqual(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
-	comparison, lerr := numericBound(env, args.Cells[0])
+	bound, lerr := numericBound(env, args.Cells[0])
 	if lerr != nil {
 		return lerr
 	}
 	// NB these aren't normal functions - they aren't looking for an array of args
 	return newValidator(env, lisp.Formals("input"), func(env *lisp.LEnv, input, _ *lisp.LVal) *lisp.LVal {
-		compareTo, lerr := numericInput(input)
+		order, lerr := bound.order(input)
 		if lerr != nil {
 			return lerr
 		}
-		if comparison < compareTo {
+		if order < 0 {
 			return lisp.ErrorConditionf(FailedConstraint, "Supplied value was greater than the allowed value")
 		}
 		return lisp.Nil()
