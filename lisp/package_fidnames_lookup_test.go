@@ -110,9 +110,14 @@ func BenchmarkFirstNameOfSharedFID(b *testing.B) {
 }
 
 // BenchmarkFunNameByFIDSharedFID looks up an FID whose first 100 of 2000
-// names are bound to another package's functions.
+// names are bound to another package's functions.  The first lookup builds
+// the FID's name set, about 200 KB, so it runs before b.ResetTimer, as in
+// BenchmarkFirstNameOfSharedFID.  In the measured loop those bytes were
+// divided by b.N, and B/op moved with the iteration count
+// (luthersystems/elps#1029).
 func BenchmarkFunNameByFIDSharedFID(b *testing.B) {
 	pkg, _ := sharedFIDPackage(2000, 100)
+	pkg.FunNameByFID("record")
 	b.ReportAllocs()
 	b.ResetTimer()
 	for range b.N {

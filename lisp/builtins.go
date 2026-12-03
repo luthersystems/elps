@@ -1861,7 +1861,7 @@ func mapSeq(env *LEnv, spec seqSpec, f, lis *LVal) *LVal {
 		return env.Errorf("second argument is not a regular function: %v", f.FunType)
 	}
 	return mapSeqCalls(env, spec, lis, func(c *LVal) *LVal {
-		return env.callValueFunction(f, Cells{c}.List())
+		return env.callValueFunction1(f, c)
 	})
 }
 
@@ -1926,12 +1926,8 @@ func builtinFoldLeft(env *LEnv, args *LVal) *LVal {
 		return env.Errorf("third argument is not a proper sequence: %s", lis.Type)
 	}
 	for _, c := range seqCells(lis) {
-		fargs := Cells{
-			// args reversed from foldr function invocation
-			acc,
-			c,
-		}.List()
-		fret := env.callValueFunction(f, fargs)
+		// args reversed from foldr function invocation
+		fret := env.callValueFunction2(f, acc, c)
 		if fret.IsError() {
 			return fret
 		}
@@ -1959,13 +1955,8 @@ func builtinFoldRight(env *LEnv, args *LVal) *LVal {
 	}
 	cells := seqCells(lis)
 	for i := len(cells) - 1; i >= 0; i-- {
-		c := cells[i]
-		fargs := Cells{
-			// args reversed from foldl function invocation
-			c,
-			acc,
-		}.List()
-		fret := env.callValueFunction(f, fargs)
+		// args reversed from foldl function invocation
+		fret := env.callValueFunction2(f, cells[i], acc)
 		if fret.IsError() {
 			return fret
 		}
@@ -2704,7 +2695,7 @@ func sortKeys(env *LEnv, keyFun *LVal, cells []*LVal) ([]*LVal, *LVal) {
 	}
 	keys := make([]*LVal, len(cells))
 	for i, c := range cells {
-		k := env.callValueFunction(keyFun, Cells{c}.List())
+		k := env.callValueFunction1(keyFun, c)
 		if k.IsError() {
 			return nil, k
 		}
@@ -2760,7 +2751,7 @@ func (s *lvalByFun) Less(i, j int) bool {
 	if s.keys != nil {
 		a, b = s.keys[i], s.keys[j]
 	}
-	ok := s.env.callValueFunction(s.fun, Cells{a, b}.List())
+	ok := s.env.callValueFunction2(s.fun, a, b)
 	if ok.IsError() {
 		s.err = ok
 		return false
@@ -2998,7 +2989,7 @@ func builtinSelect(env *LEnv, args *LVal) *LVal {
 		return env.Errorf("type specifier is invalid: %v", typespec)
 	}
 	for _, v := range seqCells(list) {
-		ok := env.callValueFunction(pred, Cells{v}.SExpr())
+		ok := env.callValueFunction1(pred, v)
 		if ok.IsError() {
 			return ok
 		}
@@ -3055,7 +3046,7 @@ func builtinReject(env *LEnv, args *LVal) *LVal {
 		return env.Errorf("type specifier is invalid: %v", typespec)
 	}
 	for _, v := range seqCells(list) {
-		ok := env.callValueFunction(pred, Cells{v}.SExpr())
+		ok := env.callValueFunction1(pred, v)
 		if ok.IsError() {
 			return ok
 		}

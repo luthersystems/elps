@@ -92,30 +92,232 @@ func TestCopyMapDataStructuralClone(t *testing.T) {
 }
 
 // TestCopyMapDataIsRightSized is the copyMapData twin of
-// TestForkSortedMapClonePrunedMapIsRightSized: assoc on a map filled to 100k
-// entries and pruned to 3 must not pay for the abandoned table.
+// TestForkSortedMapClonePrunedMapIsRightSized: assoc on a map with far more
+// room than entries must not pay for the room.  clone copies a map whose
+// tables are near their lengths in size with maps.Clone, which copies a
+// table's room along with its entries, so each case here is a map clone
+// must instead copy entry by entry: a string table filled to 100k entries
+// and pruned to 3, the same for the int table, and a map made with a 100k
+// hint (SortedMapSized) that holds 3.
 func TestCopyMapDataIsRightSized(t *testing.T) {
-	m := SortedMap()
 	const highWater = 100_000
+	set := func(t *testing.T, m *LVal, k *LVal) {
+		t.Helper()
+		if lerr := m.Map().Set(k, Int(1)); lerr.Type == LError {
+			t.Fatalf("map set: %v", lerr)
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		build func(t *testing.T) *LVal
+	}{
+		{"pruned string table", func(t *testing.T) *LVal {
+			m := SortedMap()
+			for i := range highWater {
+				set(t, m, String(strconv.Itoa(i)))
+			}
+			for i := 3; i < highWater; i++ {
+				m.Map().Del(String(strconv.Itoa(i)))
+			}
+			return m
+		}},
+		{"pruned int table", func(t *testing.T) *LVal {
+			m := SortedMap()
+			for i := range highWater {
+				set(t, m, Int(i))
+			}
+			for i := 3; i < highWater; i++ {
+				m.Map().Del(Int(i))
+			}
+			return m
+		}},
+		{"hinted", func(t *testing.T) *LVal {
+			m := SortedMapSized(highWater)
+			for i := range 3 {
+				set(t, m, String(strconv.Itoa(i)))
+			}
+			return m
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := tc.build(t)
+			if n := m.Map().Len(); n != 3 {
+				t.Fatalf("map holds %d entries, want 3", n)
+			}
+			res := testing.Benchmark(func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					if _, err := m.copyMapData(); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+			const limit = 64 << 10
+			if got := res.AllocedBytesPerOp(); got > limit {
+				t.Errorf("copy of a 3-entry map with room for %d allocates %d B/op, want at most %d: the copy kept the source's room", highWater, got, limit)
+			}
+		})
+	}
+}
+
+// TestCopyMapDataCloneArms pins that clone's two arms build the same map.
+// A map whose tables are near their lengths in size is cloned whole with
+// maps.Clone, and a map with much spare room is copied entry by entry into
+// right-sized tables (TestCopyMapDataIsRightSized).  Either way the copy
+// holds the same entries under the same key types, int keys included, and
+// owns all three of its tables: a write to either map does not show in the
+// other.
+func TestCopyMapDataCloneArms(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		spare int
+		whole bool
+	}{
+		{"near sized", 0, true},
+		{"spare room", 1000, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := SortedMap()
+			set := func(m *LVal, k, v *LVal) {
+				t.Helper()
+				if lerr := m.Map().Set(k, v); lerr.Type == LError {
+					t.Fatalf("map set: %v", lerr)
+				}
+			}
+			for i := range tc.spare {
+				set(m, String(fmt.Sprintf("spare-%d", i)), Nil())
+			}
+			for i := range tc.spare {
+				m.Map().Del(String(fmt.Sprintf("spare-%d", i)))
+			}
+			set(m, String("s"), Int(1))
+			set(m, Symbol("sym"), Int(2))
+			set(m, Int(3), String("three"))
+			// The key type is that of the last write, so "x" is a string.
+			set(m, Symbol("x"), Int(4))
+			set(m, String("x"), Int(5))
+			sm, ok := m.Map().mapBacking.(sortedmap)
+			if !ok {
+				t.Fatalf("the map is backed by %T, not sortedmap", m.Map().mapBacking)
+			}
+			if got := sm.kt.nearSized(len(sm.m), len(sm.kt.ints)); got != tc.whole {
+				t.Fatalf("nearSized is %v, want %v: the map does not reach the arm this case is for", got, tc.whole)
+			}
+
+			md, err := m.copyMapData()
+			if err != nil {
+				t.Fatalf("copyMapData: %v", err)
+			}
+			cp := SortedMapFromData(md)
+			const want = `(sorted-map 3 "three" "s" 1 'sym 2 "x" 5)`
+			if got := cp.String(); got != want {
+				t.Fatalf("copy is %s, want %s", got, want)
+			}
+
+			// A write through each table of the copy: a symbol key over a
+			// string key (the key types) and a new int key.  Then a delete
+			// from the source's int table and a new string key in it.
+			set(cp, Symbol("s"), Int(9))
+			set(cp, Int(8), String("eight"))
+			if lerr := m.Map().Del(Int(3)); lerr.Type == LError {
+				t.Fatalf("map del: %v", lerr)
+			}
+			set(m, String("new"), Int(6))
+			if got, want := m.String(), `(sorted-map "new" 6 "s" 1 'sym 2 "x" 5)`; got != want {
+				t.Errorf("source after the writes is %s, want %s", got, want)
+			}
+			if got, want := cp.String(), `(sorted-map 3 "three" 8 "eight" 's 9 'sym 2 "x" 5)`; got != want {
+				t.Errorf("copy after the writes is %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+// TestCopyKeepsKeyTypes is TestCopyMapDataCloneArms for LVal.Copy, whose
+// walk copies a stock map's values itself but takes its key types from
+// keyTables.withTypes: cloned whole when the table is near its length in
+// size, key by key into a right-sized table when it has much spare room.
+// Either way the copy enumerates every key with the type of its last write,
+// and the two maps do not share the key-type table.  Int keys are left out:
+// a map holding one takes the copier's Entries arm instead.
+func TestCopyKeepsKeyTypes(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		spare int
+		whole bool
+	}{
+		{"near sized", 0, true},
+		{"spare room", 1000, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := SortedMap()
+			set := func(m *LVal, k, v *LVal) {
+				t.Helper()
+				if lerr := m.Map().Set(k, v); lerr.Type == LError {
+					t.Fatalf("map set: %v", lerr)
+				}
+			}
+			for i := range tc.spare {
+				set(m, Symbol(fmt.Sprintf("spare-%d", i)), Nil())
+			}
+			for i := range tc.spare {
+				m.Map().Del(Symbol(fmt.Sprintf("spare-%d", i)))
+			}
+			set(m, String("s"), Int(1))
+			set(m, Symbol("sym"), Int(2))
+			set(m, Symbol("x"), Int(4))
+			set(m, String("x"), Int(5))
+			sm, ok := m.Map().mapBacking.(sortedmap)
+			if !ok {
+				t.Fatalf("the map is backed by %T, not sortedmap", m.Map().mapBacking)
+			}
+			if got := nearRoom(sm.kt.peakStr, len(sm.m)); got != tc.whole {
+				t.Fatalf("nearRoom is %v, want %v: the map does not reach the arm this case is for", got, tc.whole)
+			}
+
+			cp := m.Copy()
+			const want = `(sorted-map "s" 1 'sym 2 "x" 5)`
+			if got := cp.String(); got != want {
+				t.Fatalf("copy is %s, want %s", got, want)
+			}
+			set(cp, Symbol("s"), Int(9))
+			set(m, Symbol("x"), Int(6))
+			if got, want := m.String(), `(sorted-map "s" 1 'sym 2 'x 6)`; got != want {
+				t.Errorf("source after the writes is %s, want %s", got, want)
+			}
+			if got, want := cp.String(), `(sorted-map 's 9 'sym 2 "x" 5)`; got != want {
+				t.Errorf("copy after the writes is %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+// TestCopySymbolKeyedMapIsRightSized is TestCopyMapDataIsRightSized for
+// LVal.Copy's key-type table: a map filled to 100k symbol keys and pruned to
+// 3 has a key-type table with room for 100k, and maps.Clone would copy that
+// room on every copy.
+func TestCopySymbolKeyedMapIsRightSized(t *testing.T) {
+	const highWater = 100_000
+	m := SortedMap()
 	for i := range highWater {
-		if lerr := m.Map().Set(String(strconv.Itoa(i)), Int(i)); lerr.Type == LError {
+		if lerr := m.Map().Set(Symbol(strconv.Itoa(i)), Int(i)); lerr.Type == LError {
 			t.Fatalf("map set: %v", lerr)
 		}
 	}
 	for i := 3; i < highWater; i++ {
-		m.Map().Del(String(strconv.Itoa(i)))
+		m.Map().Del(Symbol(strconv.Itoa(i)))
 	}
 	res := testing.Benchmark(func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			if _, err := m.copyMapData(); err != nil {
-				b.Fatal(err)
+			if cp := m.Copy(); cp.Type == LError {
+				b.Fatal(cp)
 			}
 		}
 	})
 	const limit = 64 << 10
 	if got := res.AllocedBytesPerOp(); got > limit {
-		t.Errorf("copy of a pruned 3-entry map allocates %d B/op, want at most %d: the copy kept the source's %d-entry table", got, limit, highWater)
+		t.Errorf("copy of a pruned 3-entry map allocates %d B/op, want at most %d: the copy kept the source's %d-entry key-type table", got, limit, highWater)
 	}
 }
 

@@ -370,7 +370,7 @@ func (d *typedDecoder) canonicalInt(b []byte) (int, error) {
 // at most maxFastDigits digits, which always fits and is below 2^53: an optional '-', then "0"
 // or a digit string without a leading zero, never "-0".  ok is false for
 // anything else, which the slow path then judges.
-func smallCanonicalInt(b []byte) (int, bool) {
+func smallCanonicalInt[T directText](b T) (int, bool) {
 	neg := len(b) > 0 && b[0] == '-'
 	if neg {
 		b = b[1:]
@@ -379,7 +379,8 @@ func smallCanonicalInt(b []byte) (int, bool) {
 		return 0, false
 	}
 	n := 0
-	for _, c := range b {
+	for i := range len(b) {
+		c := b[i]
 		if c < '0' || c > '9' {
 			return 0, false
 		}

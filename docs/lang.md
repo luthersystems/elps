@@ -2550,6 +2550,26 @@ its validator as a global under the caller's own name; it was removed
 caller's package. See `lisp/lisplib/libschema/README.md` for the full list of
 types and constraints.
 
+A validator applies the constraints it holds inside one call, and each of
+them applies the ones it holds, so one call can apply far more constraints
+than the program built: a validator that holds the one before it twice,
+nested 30 deep, applies 2^30 of them, and so does `(s:of (s:of ...))` over a
+vector that holds one vector twice at each level. Every check that applies a
+validator (`s:validate`, `s:is?`, `s:as`, a typed argument, a record's
+fields) therefore counts one unit for each constraint it applies. Past 2^20
+units in one call, each further unit is charged as one evaluation step, so a
+`WithMaxSteps` or step budget stops the call with `step-limit-exceeded` or
+`step-budget-exceeded`. The call also checks the evaluation's deadline as it
+goes, and stops with `context-cancelled` once it has passed. A call below
+the allowance, which is every ordinary one, costs exactly the steps it
+always did. Each constraint applied is also a level of evaluation nesting
+(see Stack Height, Nesting and Tail-Call Limits below), so a validator nested
+deeper than `MaxEvalNesting` raises `eval-nesting-exceeded` instead of
+overflowing the Go stack. `s:describe` counts its levels the same way, and
+once it has built 4096 descriptions it builds each constraint's description
+only once: the description of a validator that holds one constraint along
+many paths shares that part, as the validator does (elps#1025).
+
 ### User packages
 
 For packages outside of the standard library it in recommended that names use a
@@ -3278,6 +3298,10 @@ The function `ignore-errors` will perform the same task.
 (ignore-errors (call-function x y z))  ; evaluates to () if any error occurs.
 ```
 
+Like `try`, it never drops a condition that stops an evaluation:
+`internal-panic`, `step-limit-exceeded`, `step-budget-exceeded` and
+`context-cancelled` propagate.
+
 It is worth saying again, and louder, that **the use of ignore-errors is
 greatly discouraged in general**.  If you must attempt to handle errors in lisp
 code try to use handler-bind.
@@ -3308,7 +3332,7 @@ Rules:
 * `try` drops the errors that `ignore-errors` drops. The same warning
   applies: it also drops a typo such as an unbound symbol. Run `elps lint`,
   and keep each guarded form small.
-* It never drops `internal-panic`, `step-limit-exceeded`,
+* Neither drops `internal-panic`, `step-limit-exceeded`,
   `step-budget-exceeded` or `context-cancelled`. These conditions stop an
   evaluation, and a fallback does not turn a stop into a value.
 * The side effects of a form that signals stay.
@@ -3388,7 +3412,9 @@ change.
    its name as the error's condition and its data as the error's cells.
 6. **`ignore-errors` returns `()`** on any ordinary error, the last value
    otherwise, and `()` with no body. A caught error and a body that returned
-   `()` look the same.
+   `()` look the same. A condition that stops an evaluation is not ordinary:
+   `internal-panic`, `step-limit-exceeded`, `step-budget-exceeded` and
+   `context-cancelled` propagate.
    **`try` returns the first value that does not signal**, and lets the last
    form's error propagate. A returned `()` is a success.
 7. **`with-cleanup` never catches.** It returns the body value, runs its
@@ -3643,7 +3669,8 @@ so with a deadline.
 
 If the context is cancelled or its deadline expires during evaluation, a
 `context-cancelled` condition is raised. The cancelled context also prevents
-evaluation of a matching `handler-bind` handler or cleanup form. Handle this
+evaluation of a matching `handler-bind` handler or cleanup form, and
+`ignore-errors` and `try` let the condition propagate. Handle this
 failure at the Go entry point; naming the condition in Lisp does not restore
 the context or reserve time for recovery code.
 
@@ -3680,6 +3707,8 @@ steps as usual.
 When the limit is reached, a `step-limit-exceeded` condition is raised.
 An error handler or cleanup form shares that exhausted budget and cannot
 continue evaluating Lisp until the host starts a new top-level evaluation.
+`ignore-errors` and `try` let the condition propagate, as they do
+`step-budget-exceeded` (below).
 
 A step limit also bounds loops which neither recurse nor tail-call; stack
 limits cannot see such loops. Cancellation is checked at their evaluation
@@ -3795,6 +3824,11 @@ raises a catchable `eval-nesting-exceeded` condition:
 (handler-bind ((eval-nesting-exceeded (lambda (c &rest args) 'too-deep)))
     (nest 800000))
 ```
+
+A builtin that recurses in Go through the values it holds counts each level
+against the same limit, because its levels use the same Go stack: a schema
+validator counts each constraint it applies, and Lisp code that a validator
+calls (a record's `:check`) nests on top of those levels.
 
 **Tail-call iterations** count turns per **contiguous tail-call sequence**
 at a single stack frame. The counter resets when that call returns; a new

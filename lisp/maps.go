@@ -4,6 +4,8 @@ package lisp
 
 import (
 	"cmp"
+	"maps"
+	"math"
 	"slices"
 )
 
@@ -177,6 +179,69 @@ type keyTables struct {
 	// int entry is never lazyPending: the template plans materialize
 	// int-keyed values eagerly.
 	ints map[int]*LVal
+	// peakStr and peakInt bound the room, in entries, of the string table
+	// (sortedmap.m) and of ints, for clone.  A Go map never shrinks: it
+	// keeps room for the most entries it was made for (the hint of
+	// newmapSized) or ever held, and maps.Clone copies that room, not just
+	// the entries.  newmapSized records its hint and Del records a table's
+	// length before it can shrink.  Growth by Set needs no record, because
+	// the table's current length covers it.  types holds a subset of m's
+	// keys, so peakStr bounds it too.
+	//
+	// The marks are 32 bits so that keyTables stays in the 24-byte size
+	// class.  Every sorted map allocates one, and two ints would take it to
+	// 32 bytes.  A length past their range saturates (roomMark).
+	peakStr, peakInt int32
+}
+
+// nearSized reports whether the tables have little room beyond their
+// lengths nStr and nInt, so that maps.Clone, which copies a table's room,
+// costs about what copying the entries into fresh tables would.
+func (kt *keyTables) nearSized(nStr, nInt int) bool {
+	return nearRoom(kt.peakStr, nStr) && nearRoom(kt.peakInt, nInt)
+}
+
+// nearRoom reports whether a table whose recorded mark is peak and which
+// holds n entries has at most a quarter more room than it has entries.  A
+// mark below n means the table only grew, and growth leaves no more room
+// than a fresh table sized for n would have.
+func nearRoom(peak int32, n int) bool {
+	return int(peak)*4 <= n*5
+}
+
+// roomMark is a table length as a mark.  A length past the marks' range
+// saturates; no table that fits in memory gets there.
+func roomMark(n int) int32 {
+	if n < 0 || n > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	return int32(n)
+}
+
+// withTypes returns side tables for a copy of a map whose string table
+// holds nStr entries: the key types copied, an int table that is empty (or
+// nil when kt's is nil).  It is for the copier's stock-map arm, which
+// copies every value itself (each through the copy walk) but takes the key
+// types verbatim, and which handles only maps with no int entries.
+//
+// The key types hold no values, so when the table has little spare room it
+// is cloned whole, for the reason clone clones: maps.Clone copies a table's
+// groups in bulk, faster than inserting every key into a fresh table.  The
+// clone has the source's room, so the copy inherits the source's mark.  A
+// table with much spare room goes key by key into a right-sized table.
+func (kt *keyTables) withTypes(nStr int) *keyTables {
+	if !nearRoom(kt.peakStr, nStr) {
+		cp := kt.emptyLike()
+		for k, t := range kt.types {
+			cp.types[k] = t
+		}
+		return cp
+	}
+	cp := &keyTables{types: maps.Clone(kt.types), peakStr: max(kt.peakStr, roomMark(nStr))}
+	if kt.ints != nil {
+		cp.ints = make(map[int]*LVal, len(kt.ints))
+	}
+	return cp
 }
 
 type sortedmap struct {
@@ -201,7 +266,7 @@ func newmap() sortedmap {
 func newmapSized(n int) sortedmap {
 	return sortedmap{
 		m:  make(map[string]*LVal, n),
-		kt: &keyTables{},
+		kt: &keyTables{peakStr: roomMark(n)},
 	}
 }
 
@@ -294,8 +359,29 @@ func (m sortedmap) copyInto(cp sortedmap, val func(*LVal) *LVal) {
 	}
 }
 
-// clone is emptyLike followed by copyInto.
+// clone is emptyLike followed by copyInto.  A copy that shares its values
+// (val == nil) of a map whose tables are near their lengths in size clones
+// the tables whole instead.  assoc and dissoc copy the whole map on every
+// call, and maps.Clone copies a table's groups in bulk rather than
+// inserting every entry into a new table: it halved the time of assoc and
+// dissoc on a 1000-key map (BenchmarkAssocLargeMap).  A table with much
+// more room than entries (made with a large hint, or pruned after it grew)
+// still goes through emptyLike, or every copy would pay for the room
+// (TestCopyMapDataIsRightSized).  The clone's tables have the source's
+// room, so it inherits the source's marks.
 func (m sortedmap) clone(val func(*LVal) *LVal) sortedmap {
+	if nStr, nInt := len(m.m), len(m.kt.ints); val == nil && m.kt.nearSized(nStr, nInt) {
+		m.forceAll()
+		return sortedmap{
+			m: maps.Clone(m.m),
+			kt: &keyTables{
+				types:   maps.Clone(m.kt.types),
+				ints:    maps.Clone(m.kt.ints),
+				peakStr: max(m.kt.peakStr, roomMark(nStr)),
+				peakInt: max(m.kt.peakInt, roomMark(nInt)),
+			},
+		}
+	}
 	cp := m.emptyLike()
 	m.copyInto(cp, val)
 	return cp
@@ -366,10 +452,12 @@ func (m sortedmap) Del(key *LVal) *LVal {
 	switch key.Type {
 	case LString, LSymbol:
 		m.discardPending(key.Str)
+		m.kt.peakStr = max(m.kt.peakStr, roomMark(len(m.m)))
 		delete(m.m, key.Str)
 		m.deltype(key.Str)
 		return Nil()
 	case LInt:
+		m.kt.peakInt = max(m.kt.peakInt, roomMark(len(m.kt.ints)))
 		delete(m.kt.ints, key.Int)
 		return Nil()
 	case LInvalid, LFloat, LError, LSExpr, LFun, LQuote, LBytes,

@@ -107,3 +107,59 @@ func TestTryDoesNotCatchEvaluationStops(t *testing.T) {
 		require.Equal(t, lisp.CondContextCancelled, res.Str, "got %v", res)
 	})
 }
+
+// ignore-errors lets the conditions that stop an evaluation propagate, as
+// try does (luthersystems/elps#1022).  The evaluator raises the step
+// limit, the step budget and cancellation again on the next step, so the
+// stop was lost only where ignore-errors took the evaluation's last step:
+// at the end of the evaluation, at the end of the function called last, or
+// in a cleanup form after the body's value.  Each case is one of those.
+func TestIgnoreErrorsDoesNotCatchEvaluationStops(t *testing.T) {
+	const spin = `(dotimes (i 1000000) i)`
+
+	for _, tc := range []struct{ name, src string }{
+		{"step limit, last form", `(ignore-errors ` + spin + `)`},
+		{"step limit, function called last", `(defun work () (ignore-errors ` + spin + `)) (work)`},
+		{"step limit, cleanup form", `(with-cleanup ((ignore-errors ` + spin + `)) 42)`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newLimitTestEnv(t, lisp.WithMaxSteps(500))
+			requireStepLimit(t, env.LoadString("ignore_errors_test.lisp", tc.src))
+		})
+	}
+
+	t.Run("step budget", func(t *testing.T) {
+		env := newLimitTestEnv(t)
+		env.Runtime.SetStepBudget(500)
+		res := env.LoadString("ignore_errors_test.lisp", `(ignore-errors `+spin+`)`)
+		requireStepBudget(t, res)
+	})
+
+	t.Run("context cancelled", func(t *testing.T) {
+		env := newLimitTestEnv(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		env.AddBuiltins(true, elpsutil.Function("cancel-now", lisp.Formals(),
+			func(*lisp.LEnv, *lisp.LVal) *lisp.LVal {
+				cancel()
+				return lisp.Nil()
+			}))
+		res := env.LoadStringContext(ctx, "ignore_errors_test.lisp",
+			`(ignore-errors (progn (cancel-now) `+spin+`))`)
+		require.Equal(t, lisp.LError, res.Type, "got %v", res)
+		require.Equal(t, lisp.CondContextCancelled, res.Str, "got %v", res)
+	})
+
+	// The stops are matched by name, as try matches them (tryCatches), so
+	// a program that raises one with error sees it propagate.  An ordinary
+	// condition is still dropped.
+	t.Run("matched by name", func(t *testing.T) {
+		env := newLimitTestEnv(t)
+		res := env.LoadString("ignore_errors_test.lisp",
+			`(ignore-errors (error 'step-limit-exceeded "raised by the program"))`)
+		require.Equal(t, lisp.LError, res.Type, "got %v", res)
+		require.Equal(t, lisp.CondStepLimitExceeded, res.Str, "got %v", res)
+		res = env.LoadString("ignore_errors_test.lisp", `(ignore-errors (error 'boom "x"))`)
+		require.True(t, res.IsNil(), "got %v", res)
+	})
+}

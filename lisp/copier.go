@@ -663,7 +663,12 @@ func (c *copier) mapData(md *MapData) (*MapData, error) {
 		// cheaper than a []{key,value} sorted by slices.SortFunc, whose
 		// comparison closure costs more than the hash lookups it saves
 		// (+74 % against +52 % on the 64-entry copy).
-		sm := m0.emptyLike()
+		//
+		// The key types are copied before the values, by withTypes, which
+		// clones the table whole when it has little spare room.  No value
+		// copy runs host code before mapData returns, so the order is not
+		// visible.
+		sm := sortedmap{m: make(map[string]*LVal, len(m0.m)), kt: m0.kt.withTypes(len(m0.m))}
 		if !copierValueOrderMatters(m0.m) {
 			// These leaves cannot schedule children or invoke host code. Copy
 			// them directly without collecting keys or queuing siblings.
@@ -688,9 +693,6 @@ func (c *copier) mapData(md *MapData) (*MapData, error) {
 				values[i] = m0.m[k]
 			}
 			c.next = copyFrame{keys: keys, values: values, mapping: sm.m}
-		}
-		for k, t := range m0.typemap() {
-			sm.kt.types[k] = t
 		}
 		nm.mapBacking = sm
 		return nm, nil
