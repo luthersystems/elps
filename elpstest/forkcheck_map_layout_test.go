@@ -28,8 +28,15 @@ func TestForkOracleStockMapLayouts(t *testing.T) {
 		t.Fatal("stock map field m changed: update the independent oracle map census")
 	}
 	kt, ok := backing.Type().FieldByName("kt")
-	if !ok || kt.Type.Kind() != reflect.Pointer || kt.Type.Elem().Kind() != reflect.Struct || kt.Type.Elem().NumField() != 2 {
+	if !ok || kt.Type.Kind() != reflect.Pointer || kt.Type.Elem().Kind() != reflect.Struct || kt.Type.Elem().NumField() != 4 {
 		t.Fatal("stock map field kt changed: update the independent oracle map census")
+	}
+	// peakStr and peakInt are clone's bound on the room of the tables, numbers
+	// rather than storage, so the census has nothing to compare for them.
+	for _, name := range []string{"peakStr", "peakInt"} {
+		if field, ok := kt.Type.Elem().FieldByName(name); !ok || field.Type.Kind() != reflect.Int32 {
+			t.Fatalf("stock map side table bound %q changed: update the independent oracle map census", name)
+		}
 	}
 	for name, key := range map[string]reflect.Kind{"types": reflect.String, "ints": reflect.Int} {
 		field, ok := kt.Type.Elem().FieldByName(name)

@@ -60,6 +60,7 @@ var lazyTableFunctions = map[string]string{
 	"Package.thaw":                       "copies materialized slots and carries unmaterialized ones across as lazyPending, never reading their value",
 	"sortedmap.Entries":                  "calls forceAll before reading the table",
 	"sortedmap.copyInto":                 "calls forceAll before reading the table",
+	"sortedmap.clone":                    "reads the length only until it calls forceAll, then clones the forced table",
 	"sortedmap.entriesWithInts":          "calls forceAll before reading the table",
 	"setTemplateFrameSortedMap":          "calls forceAll before snapshotting the table",
 	"LVal.AppendSortedPairs":             "calls forceAll before reading the table",
