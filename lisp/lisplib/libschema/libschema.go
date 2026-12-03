@@ -197,18 +197,24 @@ var builtins = []lisp.LBuiltinDef{
 		`Returns a constraint for arrays and lists that checks each element matches
 		one of the allowed types. Each allowed-type is a type string
 		passed to the type handler. Example: (s:of "string") checks all
-		elements are strings.`),
+		elements are strings. An error other than wrong-type or
+		failed-constraint from an allowed type, such as a step limit,
+		is returned as it is.`),
 	libutil.FunctionDoc("has-key", lisp.Formals("key", "&rest", "allowed-types"), keyedConstraint("has-key", builtinHasKey),
 		`Returns a constraint for sorted-maps that checks the map has
 		the specified key and its value matches one of the allowed
 		types. key is a string. Returns the key name on success (used
-		by no-other-keys).`),
+		by no-other-keys). An error other than wrong-type or
+		failed-constraint from an allowed type, such as a step limit,
+		is returned as it is.`),
 	libutil.FunctionDoc("may-have-key", lisp.Formals("key", "&rest", "allowed-types"), keyedConstraint("may-have-key", builtinMayHaveKey),
 		`Returns a constraint for sorted-maps that checks if the key
 		exists, and if so, validates its value matches one of the
 		allowed types. If the key is absent, validation passes.
 		key is a string, matching has-key. Returns the key name on
-		success (used by no-other-keys).`),
+		success (used by no-other-keys). An error other than
+		wrong-type or failed-constraint from an allowed type, such as
+		a step limit, is returned as it is.`),
 	libutil.FunctionDoc("no-other-keys", lisp.Formals("&rest", "constraints"), compositeConstraint("no-other-keys", builtinNoOtherKeys),
 		`Returns a constraint for sorted-maps that rejects maps with
 		keys not declared by the given has-key or may-have-key
@@ -217,7 +223,10 @@ var builtins = []lisp.LBuiltinDef{
 		`Returns a conditional constraint for sorted-maps. When the value
 		at key satisfies constraint, the value at matchKey must satisfy
 		all additional constraints. If the condition is not met, the
-		constraint passes.`),
+		constraint passes. The condition is not met when constraint
+		fails with wrong-type or failed-constraint; any other error
+		from it, such as a step limit or a condition a record's :check
+		raises, is returned as it is.`),
 	libutil.FunctionDoc("is-true", lisp.Formals(), literalConstraint("is-true", builtinIsTrue),
 		`Returns a constraint that checks if the input is the boolean
 		true symbol. The string "true" does not qualify.`),
@@ -235,8 +244,10 @@ var builtins = []lisp.LBuiltinDef{
 		logical negation of is-truthy).`),
 	libutil.FunctionDoc("not", lisp.Formals("constraint"), compositeConstraint("not", builtinIsNot),
 		`Returns a constraint that negates another constraint. The
-		input passes if the inner constraint fails, and fails if the
-		inner constraint passes.`),
+		input passes if the inner constraint fails with wrong-type or
+		failed-constraint, and fails if the inner constraint passes.
+		Any other error from the inner constraint, such as a step limit
+		or a condition a record's :check raises, is returned as it is.`),
 	libutil.FunctionDoc("regexp", lisp.Formals("pattern"), literalConstraint("regexp", builtinRegexp),
 		`Returns a constraint that checks if a string input matches
 		the given regular expression pattern. Uses Go RE2 syntax.
@@ -245,7 +256,9 @@ var builtins = []lisp.LBuiltinDef{
 		`Returns a constraint for sorted-maps that checks every key
 		matches key-type and every value matches value-type, for a map
 		keyed by data such as prices by SKU. Example: (s:map-of s:string
-		s:number).`)),
+		s:number). An error other than wrong-type or failed-constraint
+		from key-type or value-type, such as a step limit, is returned
+		as it is.`)),
 	lisp.DropsArgList(libutil.FunctionDoc("describe", lisp.Formals("validator"), builtinDescribe,
 		`Returns the definition of a validator as a sorted map: its op
 		("type", "has-key", "in", ...), and where they apply its name,
@@ -1118,7 +1131,11 @@ func builtinArrayOf(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 		for k, v := range items {
 			matched := false
 			for _, compare := range captures.Cells {
-				if applyConstraint(env, compare, v).IsNil() {
+				r := applyConstraint(env, compare, v)
+				if mustPropagate(r) {
+					return r
+				}
+				if r.IsNil() {
 					matched = true
 					break
 				}
@@ -1255,7 +1272,11 @@ func builtinHasKey(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 			return lisp.ErrorConditionf(FailedConstraint, "Map does not have key %s", key)
 		}
 		for _, compare := range captures.Cells {
-			if applyConstraint(env, compare, val).IsNil() {
+			r := applyConstraint(env, compare, val)
+			if mustPropagate(r) {
+				return r
+			}
+			if r.IsNil() {
 				matched = true
 				break
 			}
@@ -1305,7 +1326,11 @@ func builtinMayHaveKey(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 			return lisp.String(key)
 		}
 		for _, compare := range captures.Cells {
-			if applyConstraint(env, compare, val).IsNil() {
+			r := applyConstraint(env, compare, val)
+			if mustPropagate(r) {
+				return r
+			}
+			if r.IsNil() {
 				matched = true
 				break
 			}
@@ -1359,10 +1384,13 @@ func builtinNoOtherKeys(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 // Checks sorted-map key when a condition on another key is met
 //
 // THE GUARD CONSTRAINT IS VALIDATED AT CONSTRUCTION, NOT AT APPLICATION.
-// s:when reads an error from its guard as "the condition is not met, skip
-// these checks".  That is correct for a real constraint and catastrophic for
-// anything else: an error meaning "this is not a constraint", raised at
-// application time, would silently skip the WHOLE CLAUSE.
+// s:when reads a type failure from its guard as "the condition is not met,
+// skip these checks".  That is correct for a real constraint and catastrophic
+// for anything else: an error meaning "this is not a constraint", read the
+// same way at application time, would silently skip the WHOLE CLAUSE.  Since
+// luthersystems/elps#1024 an error that is not a type failure propagates
+// (mustPropagate), but the check at construction still refuses a guard that
+// is not a constraint before any data reaches it.
 //
 //	(set 'M (s:make-validator "M" s:sorted-map (s:has-key "a" s:int) (s:has-key "b" s:int)
 //	                          (s:when "a" identity "b" (s:gt 100))))
@@ -1418,6 +1446,9 @@ func builtinWhen(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 		whenVal, _ := lMap.Get(schemaKey(whenKey))
 		testVal, _ := lMap.Get(schemaKey(matchKey))
 		val := applyConstraint(env, captures.Cells[0], whenVal)
+		if mustPropagate(val) {
+			return val
+		}
 		if val.IsError() {
 			// Guard not satisfied: this clause does not apply. Safe only
 			// because whenConstraint was proven to be a real constraint at
@@ -1533,6 +1564,9 @@ func builtinIsNot(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 	// NB these aren't normal functions - they aren't looking for an array of args
 	return newCapturedValidator(env, lisp.Formals(), constraint, func(env *lisp.LEnv, input, captures *lisp.LVal) *lisp.LVal {
 		val := applyConstraint(env, captures, input)
+		if mustPropagate(val) {
+			return val
+		}
 		if val.IsError() {
 			return lisp.Nil()
 		}

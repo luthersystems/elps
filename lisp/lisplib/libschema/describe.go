@@ -171,10 +171,16 @@ func builtinMapOf(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 		kt, vt := captures.Cells[0], captures.Cells[1]
 		for k, val := range input.All() {
 			key := mapKeyLVal(k)
-			if applyConstraint(env, kt, key).IsError() {
+			if r := applyConstraint(env, kt, key); r.IsError() {
+				if mustPropagate(r) {
+					return r
+				}
 				return env.ErrorConditionf(WrongType, "Key %s was of wrong type", env.Render(key))
 			}
-			if applyConstraint(env, vt, val).IsError() {
+			if r := applyConstraint(env, vt, val); r.IsError() {
+				if mustPropagate(r) {
+					return r
+				}
 				return env.ErrorConditionf(WrongType, "Value at key %s was of wrong type", env.Render(key))
 			}
 		}
