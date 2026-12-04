@@ -123,11 +123,26 @@ func TestSymSlotCacheChecksBase(t *testing.T) {
 	require.False(t, vm.LoadString("w.lisp", "(set 'g 3)").IsError())
 	require.True(t, lisp.PackageHasBase(vm, "app"), "a rebind must not thaw")
 	assert.Equal(t, 3, vm.Eval(form).Int)
-	// A new name thaws app.  The thawed package has no base, so the lookup
-	// takes the uncached path and still reads the value.
+	// A new name goes to the VM's overlay and keeps the base, so the cached
+	// entry for g stays in use, and the new name is read through the miss
+	// path, which consults the overlay.
 	require.False(t, vm.LoadString("w.lisp", "(set 'new-name 0) (set 'g 4)").IsError())
-	require.False(t, lisp.PackageHasBase(vm, "app"), "a new name must thaw")
+	require.True(t, lisp.PackageHasBase(vm, "app"), "a new name must not thaw")
 	assert.Equal(t, 4, vm.Eval(form).Int)
+	newForm, err := vm.Runtime.Reader.Read("n.lisp", strings.NewReader("new-name"))
+	require.NoError(t, err)
+	for range 3 {
+		got := vm.Eval(newForm[0])
+		require.Equal(t, lisp.LInt, got.Type, got.String())
+		assert.Equal(t, 0, got.Int)
+	}
+	// An export changes a shared table and thaws app.  The thawed package
+	// has no base, so the lookup takes the uncached path and still reads
+	// the value.
+	require.False(t, vm.LoadString("w.lisp", "(export 'new-name) (set 'g 5)").IsError())
+	require.False(t, lisp.PackageHasBase(vm, "app"), "an export must thaw")
+	assert.Equal(t, 5, vm.Eval(form).Int)
+	assert.Equal(t, 0, vm.Eval(newForm[0]).Int)
 	require.False(t, vm.InPackage(lisp.String("other")).IsError())
 	assert.Equal(t, 2, vm.Eval(form).Int)
 }

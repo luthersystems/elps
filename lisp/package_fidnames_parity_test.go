@@ -478,7 +478,9 @@ func TestFIDIndexSettledConcurrentReadersWithSet(t *testing.T) {
 		if !pkg.Frozen() || pkg.slotFidNames[fid].set == nil {
 			t.Fatalf("expected frozen package with fidNameSet overlay, frozen=%v", pkg.Frozen())
 		}
-		// Thaw by adding a new binding; pkg.fids is not live and inherits the set.
+		// Thaw (a new binding alone no longer does); pkg.fids is not live
+		// and inherits the set.
+		pkg.ensureWritable()
 		pkg.Put(Symbol("b99"), vmFn)
 		// Add more pending writes touching the same FID (including removing min
 		// and adding a new smallest name).

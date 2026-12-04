@@ -15,7 +15,7 @@ import (
 // materializing any binding.
 func (pkg *Package) NumBindings() int {
 	if pkg.base != nil {
-		return pkg.base.index.Len()
+		return pkg.base.index.Len() + len(pkg.slotNew)
 	}
 	return len(pkg.symbols)
 }
@@ -58,6 +58,9 @@ func (pkg *Package) FunNamesByFID() (map[string]string, int) {
 				visit(name, pkg.lazy.peekFun(pkg.lazy.base.bindings[i].value))
 				continue
 			}
+			visit(name, funIdentity(v))
+		}
+		for name, v := range pkg.slotNew {
 			visit(name, funIdentity(v))
 		}
 		return out, read
@@ -843,6 +846,9 @@ func (pkg *Package) bindingIdentity(name string) functionIdentity {
 	if pkg.base != nil {
 		i, ok := pkg.base.index.Lookup(name)
 		if !ok {
+			if v, ok := pkg.slotNew[name]; ok {
+				return funIdentity(v)
+			}
 			return functionIdentity{}
 		}
 		return pkg.slotIdentity(i)
@@ -860,7 +866,7 @@ func (pkg *Package) bindingIsFun(name string, fd *funData) bool {
 	if pkg.base != nil {
 		i, ok := pkg.base.index.Lookup(name)
 		if !ok {
-			return false
+			return sameFun(pkg.slotNew[name], fd)
 		}
 		if v := pkg.slotValue(i); v != nil || pkg.lazy.inst == nil {
 			return sameFun(v, fd)

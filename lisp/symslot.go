@@ -127,6 +127,12 @@ func (rt *Runtime) packageSlotGet(pkg *Package, k *LVal) *LVal {
 	}
 	i, ok := b.index.Lookup(k.Str)
 	if !ok {
+		// A name this VM bound after it was minted lives in the overlay,
+		// not the shared index (Package.slotNew).  It gets no cache entry:
+		// an entry holds a base slot.
+		if v, ok := pkg.slotNew[k.Str]; ok {
+			return v
+		}
 		return unboundSymbolError(k)
 	}
 	// The same node under another base is not a collision: a larger table

@@ -253,8 +253,11 @@ func TestFIDIndexUsePackageAfterThaw(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	vm.UsePackage(Symbol("funs"))
+	// A new binding no longer thaws a frozen package (it goes to slotNew),
+	// so thaw first: this test is about the thawed package's index.
 	pkg := vm.Runtime.Registry.Package("user")
+	pkg.ensureWritable()
+	vm.UsePackage(Symbol("funs"))
 	if pkg.Frozen() || pkg.fids == nil {
 		t.Fatal("use-package did not thaw the package and keep its index")
 	}
@@ -324,9 +327,10 @@ func TestFIDIndexPendingRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	pkg := vm.Runtime.Registry.Package("lib")
+	pkg.ensureWritable() // a new binding alone keeps the base (slotNew)
 	pkg.Put(Symbol("thaw"), Int(0))
 	if pkg.Frozen() {
-		t.Fatal("a new name did not thaw the package")
+		t.Fatal("ensureWritable did not thaw the package")
 	}
 	vmFns := make([]*LVal, 0, len(fns))
 	for _, fn := range fns {
@@ -395,8 +399,11 @@ func TestFIDIndexPendingConcurrentReaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	vm.UsePackage(Symbol("funs"))
+	// The imports would go to the frozen package's overlay; thaw first,
+	// since this test is about a thawed package's pending writes.
 	pkg := vm.Runtime.Registry.Package("user")
+	pkg.ensureWritable()
+	vm.UsePackage(Symbol("funs"))
 	if pkg.fids == nil || len(pkg.fids.pending) == 0 {
 		t.Fatal("use-package left no pending writes")
 	}

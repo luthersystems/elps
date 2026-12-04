@@ -240,6 +240,7 @@ func TestTemplateLazyThawKeepsPendingBindings(t *testing.T) {
 	lib := vm.Runtime.Registry.Package("lib")
 	inst := lib.lazy.inst
 	lib.Put(Symbol("v3"), Int(-3)) // overwrite a pending binding
+	lib.Export("new")              // a table write; a new binding alone does not thaw
 	lib.Put(Symbol("new"), Int(1))
 	if lib.Frozen() || lib.base != nil {
 		t.Fatal("write did not thaw")
