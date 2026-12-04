@@ -238,7 +238,15 @@ func TestCodeWalkerSourceAnalysis(t *testing.T) {
 		{`(flet ((f (x) (f x))) (f 1))`, []string{"enter:flet", "bind:f", "outer-function", "bind:x", "ref:f", "ref:x", "end:", "leave:flet", "ref:f", "end:", "leave:flet", "end:flet"}},
 		{`(quasiquote [known (unquote missing extra) '(unquote held)])`, []string{"template:known", "ref:missing", "ref:extra", "template:unquote", "template:held", "end:quasiquote"}},
 		{`(macrolet ((m (x) omitted)) (m unknown))`, []string{"enter:macrolet", "bind:m", "ref:m", "ref:unknown", "end:", "leave:macrolet", "end:macrolet"}},
-		{`(cond (true yes) [no ignored] malformed (else final))`, []string{"ref:yes", "ref:final", "end:cond"}},
+		// A bracketed clause is a clause, as opCond reads it
+		// (luthersystems/elps#1037).  A malformed clause is still skipped.
+		{`(cond (true yes) [test body] malformed (else final))`, []string{"ref:yes", "ref:test", "ref:body", "ref:final", "end:cond"}},
+		// A bracketed default clause is a default clause: its head is no reference.
+		{`(cond [t a] [else b] [:else c] [true d])`, []string{"ref:t", "ref:a", "ref:b", "ref:c", "ref:d", "end:cond"}},
+		{`(cond '(t a))`, []string{"ref:t", "ref:a", "end:cond"}},
+		// A bracketed handler-bind binding list is bindings, as opHandlerBind reads it.
+		{`(handler-bind [(condition (lambda (c) a))] body)`, []string{"enter:lambda", "bind:c", "ref:a", "leave:lambda", "end:lambda", "ref:body", "end:handler-bind"}},
+		{`(handler-bind ((condition (lambda (c) a))) body)`, []string{"enter:lambda", "bind:c", "ref:a", "leave:lambda", "end:lambda", "ref:body", "end:handler-bind"}},
 		{`(test-let "t" ((x 1)) x)`, []string{"enter:test-let", "outer", "inner", "bind:x", "ref:x", "leave:test-let", "end:test-let"}},
 	}
 	for _, tt := range tests {

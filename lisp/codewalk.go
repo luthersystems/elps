@@ -899,7 +899,9 @@ func (w *CodeWalker) special(v *LVal, op string, kind formKind, depth int) *LVal
 		}
 	case kindHandlerBind:
 		if len(cells) > 1 {
-			if w.sourceAnalysis && (cells[1].Type != LSExpr || cells[1].quoted) {
+			// A bracketed binding list reads as a quoted list, and
+			// opHandlerBind reads it as bindings, so source analysis walks it.
+			if w.sourceAnalysis && cells[1].Type != LSExpr {
 				w.forms(b, 2, depth)
 				break
 			}
@@ -917,11 +919,13 @@ func (w *CodeWalker) special(v *LVal, op string, kind formKind, depth int) *LVal
 	case kindCond:
 		for i := 1; i < len(cells); i++ {
 			clause := cells[i]
-			if w.sourceAnalysis && (clause.Type != LSExpr || clause.quoted || len(clause.Cells) == 0) {
+			if w.sourceAnalysis && (clause.Type != LSExpr || len(clause.Cells) == 0) {
 				continue
 			}
 			// A clause is structure even when written [test body...],
-			// which reads as a quoted list: opCond reads its cells.
+			// which reads as a quoted list: opCond reads its cells.  Source
+			// analysis walks it too, since brackets are the usual way to
+			// write a clause (luthersystems/elps#1037).
 			if clause.Type != LSExpr || len(clause.Cells) == 0 {
 				b.set(i, w.form(clause, d))
 				continue
