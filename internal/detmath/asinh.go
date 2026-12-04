@@ -2,7 +2,8 @@
 //
 // Adapted from Go 1.27.4's math/asinh.go, Copyright 2010 The Go Authors, under the
 // BSD-style license in the Go source distribution.  The changes are the ones
-// doc.go describes: every product is rounded on its own, and no assembly.
+// doc.go describes: math.FMA where Go's arm64 build fuses a product into
+// an add, each other product rounded on its own, and no assembly.
 
 package detmath
 
@@ -61,11 +62,13 @@ func Asinh(x float64) float64 {
 	case x > Large:
 		temp = Log(x) + Ln2 // |x| > 2**28
 	case x > 2:
-		temp = Log(float64(2*x) + 1/(math.Sqrt(float64(x*x)+1)+x)) // 2**28 > |x| > 2.0
+		// Go writes Log(2*x + 1/(Sqrt(x*x+1)+x)).  Go's arm64 build
+		// fuses x*x into its add, here and in the default case.
+		temp = Log(float64(2*x) + 1/(math.Sqrt(math.FMA(x, x, 1))+x)) // 2**28 > |x| > 2.0
 	case x < NearZero:
 		temp = x // |x| < 2**-28
 	default:
-		temp = Log1p(x + float64(x*x)/(1+math.Sqrt(1+float64(x*x)))) // 2.0 > |x| > 2**-28
+		temp = Log1p(x + float64(x*x)/(1+math.Sqrt(math.FMA(x, x, 1)))) // 2.0 > |x| > 2**-28
 	}
 	if sign {
 		temp = -temp

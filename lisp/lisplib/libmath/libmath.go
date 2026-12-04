@@ -162,8 +162,8 @@ func builtinFloor(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 // Go's math package.  Go's math gives a different last bit on amd64 and on
 // arm64 for some inputs, and an ELPS program can run on machines that must
 // agree to the bit: substrate's endorsing peers, for one.  detmath gives
-// one result on every CPU.  Sqrt, ceil, floor and abs are exact on every
-// CPU, so they stay on math.
+// every CPU the result Go's math gives on arm64.  Sqrt, ceil, floor and abs
+// are exact on every CPU, so they stay on math.
 
 var builtinLog = lisp.Func2E(func(_ *lisp.LEnv, b, x float64) (float64, error) {
 	return detmath.Log(x) / detmath.Log(b), nil

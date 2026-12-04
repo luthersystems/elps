@@ -2,7 +2,8 @@
 //
 // Adapted from Go 1.27.4's math/acosh.go, Copyright 2010 The Go Authors, under the
 // BSD-style license in the Go source distribution.  The changes are the ones
-// doc.go describes: every product is rounded on its own, and no assembly.
+// doc.go describes: math.FMA where Go's arm64 build fuses a product into
+// an add, each other product rounded on its own, and no assembly.
 
 package detmath
 
@@ -55,8 +56,12 @@ func Acosh(x float64) float64 {
 	case x >= Large:
 		return Log(x) + math.Ln2 // x > 2**28
 	case x > 2:
-		return Log(float64(2*x) - 1/(x+math.Sqrt(float64(x*x)-1))) // 2**28 > x > 2
+		// Go writes Log(2*x - 1/(x+Sqrt(x*x-1))).  Go's arm64 build
+		// fuses x*x into its subtract.
+		return Log(float64(2*x) - 1/(x+math.Sqrt(math.FMA(x, x, -1)))) // 2**28 > x > 2
 	}
+	// Go writes Log1p(t + Sqrt(2*t+t*t)).  Go's arm64 build fuses t*t into
+	// its add.
 	t := x - 1
-	return Log1p(t + math.Sqrt(float64(2*t)+float64(t*t))) // 2 >= x > 1
+	return Log1p(t + math.Sqrt(math.FMA(t, t, float64(2*t)))) // 2 >= x > 1
 }

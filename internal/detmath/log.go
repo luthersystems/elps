@@ -2,7 +2,8 @@
 //
 // Adapted from Go 1.27.4's math/log.go, Copyright 2009 The Go Authors, under the
 // BSD-style license in the Go source distribution.  The changes are the ones
-// doc.go describes: every product is rounded on its own, and no assembly.
+// doc.go describes: math.FMA where Go's arm64 build fuses a product into
+// an add, each other product rounded on its own, and no assembly.
 
 package detmath
 
@@ -115,12 +116,29 @@ func Log(x float64) float64 {
 	k := float64(ki)
 
 	// compute
+	//
+	// Go writes this step as
+	//
+	//	s := f / (2 + f)
+	//	s2 := s * s
+	//	s4 := s2 * s2
+	//	t1 := s2 * (L1 + s4*(L3+s4*(L5+s4*L7)))
+	//	t2 := s4 * (L2 + s4*(L4+s4*L6))
+	//	R := t1 + t2
+	//	hfsq := 0.5 * f * f
+	//	return k*Ln2Hi - ((hfsq - (s*(hfsq+R) + k*Ln2Lo)) - f)
+	//
+	// Go's arm64 build fuses each Horner step and fuses t1 into R.  It
+	// never rounds hfsq: it fuses the product 0.5*f * f into both of its
+	// uses.  It also fuses the products by s and by Ln2Hi into the adds
+	// they feed.
 	s := f / (2 + f)
 	s2 := float64(s * s)
 	s4 := float64(s2 * s2)
-	t1 := float64(s2 * (L1 + float64(s4*(L3+float64(s4*(L5+float64(s4*L7)))))))
-	t2 := float64(s4 * (L2 + float64(s4*(L4+float64(s4*L6)))))
-	R := t1 + t2
-	hfsq := float64(float64(0.5*f) * f)
-	return float64(k*Ln2Hi) - ((hfsq - (float64(s*(hfsq+R)) + float64(k*Ln2Lo))) - f)
+	p1 := math.FMA(s4, math.FMA(s4, math.FMA(s4, L7, L5), L3), L1)
+	t2 := float64(s4 * math.FMA(s4, math.FMA(s4, L6, L4), L2))
+	R := math.FMA(s2, p1, t2)
+	hf := float64(0.5 * f)
+	b := math.FMA(s, math.FMA(hf, f, R), float64(k*Ln2Lo)) // s*(hfsq+R) + k*Ln2Lo
+	return math.FMA(k, Ln2Hi, -(math.FMA(hf, f, -b) - f))
 }

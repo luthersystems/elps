@@ -1,7 +1,8 @@
 // Copyright © 2026 The ELPS authors
 
-// Package detmath computes the math functions of ELPS with one result on
-// every CPU.
+// Package detmath computes the math functions of ELPS.  On every CPU, each
+// function gives the result that Go 1.27.4's math package gives on arm64,
+// bit for bit.
 //
 // ELPS runs where machines must agree.  Substrate, for one, runs each
 // transaction on several endorsing peers, and the transaction fails unless
@@ -15,46 +16,57 @@
 //   - The Go spec lets the compiler fuse x*y + z into one fused
 //     multiply-add, which rounds once where the two operations round
 //     twice.  The arm64 compiler fuses, and so does the amd64 compiler at
-//     GOAMD64=v3 and above.  So the functions written in Go, such as
-//     math.Log on arm64 and math.Sin everywhere, give a different last bit
-//     on a CPU that fuses for some inputs.  (math:ln 2985.59) printed
-//     8.001552661236913 on amd64 and 8.00155266123691 on arm64.
+//     GOAMD64=v3 and above.  So a function written in Go, such as math.Log
+//     on arm64 and math.Sin everywhere, can give a different last bit on a
+//     CPU that fuses.  (math:ln 2985.59) printed 8.001552661236913 on amd64
+//     and 8.00155266123691 on arm64.
 //
-// This package holds Go 1.27.4's portable code for the functions ELPS
-// exposes, from the math package, with these changes:
+// The package gives arm64's results because the peers that run ELPS today
+// are arm64.  A peer that moves to this package keeps the results it has
+// always computed.  A machine with another CPU, such as an amd64 laptop or
+// test runner, moves to arm64's results.
 //
-//   - Each product is written float64(x * y).  The Go spec says an
+// The package holds Go 1.27.4's code for the functions ELPS exposes, from
+// the math package, with these changes:
+//
+//   - Where Go's arm64 build fuses a product into an add or a subtract, the
+//     package calls math.FMA, which rounds once on every CPU.  So it gets
+//     the fused result whether or not the CPU, or the compiler, fuses.  It
+//     writes each other product float64(x * y).  The Go spec says an
 //     explicit conversion rounds to the precision of its type, which
-//     prevents fusion.  So every product is rounded on its own on every
-//     CPU, at every GOAMD64 level, and wherever the compiler inlines the
-//     code.  The Go compilers fuse only a product into an add or a
-//     subtract, so the other operations need no change: IEEE 754 defines
-//     the result of each add, subtract, divide and square root to the last
-//     bit, and every CPU Go supports follows it.
-//   - No function has an assembly version.  The package calls only the
-//     math functions whose results are exact, or defined to the last bit:
-//     Abs, Copysign, Float64bits, Float64frombits, Frexp, Inf, IsInf,
-//     IsNaN, Modf, NaN, Signbit and Sqrt.  It has its own ldexp, because
-//     math.Ldexp ends in a product that the compiler could fuse into an
-//     add in the caller.
+//     prevents fusion.  A comment at each fused step shows Go's code.  The
+//     Go compilers fuse only a product into an add or a subtract, so the
+//     other operations need no change: IEEE 754 defines the result of each
+//     add, subtract, divide and square root to the last bit, and every CPU
+//     Go supports follows it.
+//   - No function has an assembly version.  Exp is Go's arm64 assembly
+//     (exp_arm64.s) written in Go, step for step, because that assembly
+//     fuses in other places than the compiler would fuse exp.go.  The
+//     package calls only the math functions whose results are exact, or
+//     defined to the last bit: Abs, Copysign, FMA, Float64bits,
+//     Float64frombits, Frexp, Inf, IsInf, IsNaN, Modf, NaN, Signbit and
+//     Sqrt.  It has its own ldexp, because math.Ldexp ends in a product
+//     that the compiler could fuse into an add in the caller.
 //   - Each conversion of a float to an int is of a value the function has
 //     already bounded.  Go leaves an out-of-range conversion to the CPU.
 //
-// The algorithms, and so the accuracy, are Go's.  The results are the
-// ones Go 1.27.4's math gives for GOARCH=386, where Go neither fuses nor
-// uses assembly for these functions.  On amd64 they differ from math only
-// for Exp and the functions that call it (Sinh, Cosh, Tanh, and Pow with a
-// fractional exponent), whose amd64 assembly is a different algorithm.
-// Because the code is copied, a later Go release that changes the math
-// package does not change these results.
+// The algorithms, and so the accuracy, are Go's.  The package copies Go's
+// code, so a later Go release that changes the math package does not
+// change these results.
+//
+// math.FMA is one instruction on arm64, and on amd64 CPUs that have FMA, as
+// most made since 2013 do.  Elsewhere, such as on 386, Go computes it in
+// software.  That is slower and gives the same result.
 //
 // A NaN result has no fixed bits: an invalid operation gives a NaN with
 // the sign bit set on amd64 and clear on arm64.  ELPS cannot see the bits
 // of a NaN, so this does not split results, and the tests compare all
 // NaNs as one value.
 //
-// TestEveryProductIsRounded and TestOnlyExactMath fail a change that
-// breaks the rules above, and TestGolden pins the results of a seeded
-// sweep of inputs.  CI runs them on arm64, on amd64 at GOAMD64=v1 and v3,
-// and on 386.
+// TestSameAsGo compares each function with Go 1.27.4's math on arm64 over
+// about 15 million inputs.  TestEveryProductIsRounded and TestOnlyExactMath
+// fail a change that breaks the rules above.  TestGolden pins the results
+// of a seeded sweep of inputs.  CI runs TestSameAsGo on arm64, and
+// TestGolden on arm64, on amd64 at GOAMD64=v1 and v3, and on 386.  So a
+// result that depends on the CPU fails CI.
 package detmath

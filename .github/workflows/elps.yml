@@ -168,6 +168,21 @@ jobs:
       - name: Tests
         run: make test
 
+      # The proof that internal/detmath gives the results Go's math gives on
+      # arm64.  TestSameAsGo compares each function with Go's math over
+      # about 15 million inputs.  Go's math is the reference only on arm64
+      # with Go 1.27.4, the release detmath copies, so the test skips
+      # elsewhere.  `make test` above runs it with the release go.mod names.
+      # This step names the copied release itself, so a toolchain bump in
+      # go.mod cannot turn the proof into a skip.  DETMATH_SAME_AS_GO=1 makes
+      # the test fail where it would skip.  scripts/ci-gates-test.sh checks
+      # that this step stays, with the release the test names.
+      - name: Deterministic math matches Go 1.27.4 (arm64)
+        env:
+          GOTOOLCHAIN: go1.27.4
+          DETMATH_SAME_AS_GO: "1"
+        run: go test -count=1 -v -run '^TestSameAsGo$' ./internal/detmath/
+
       - name: Race detection (full)
         run: make race
 
@@ -271,11 +286,14 @@ jobs:
           go test -count=1 ./lisp/lisplib/libjson/typedgolden/
           GOARCH=386 go test -count=1 ./lisp/lisplib/libjson/typedgolden/
 
-      # The math functions and pow must give the same bits on every CPU
-      # (internal/detmath).  lint-and-test checks their golden results on
-      # arm64.  This checks them on amd64, at GOAMD64=v3, where the compiler
-      # fuses a multiply into an add as it does on arm64, and on 386.  bash,
-      # for the reason given on the step above.
+      # The math functions and pow must give the same bits on every CPU, the
+      # bits Go's math gives on arm64 (internal/detmath).  lint-and-test
+      # checks on arm64 that they match Go's math, and checks their golden
+      # results.  This checks the golden results on amd64 at GOAMD64=v1,
+      # where math.FMA checks the CPU for FMA as it runs, at GOAMD64=v3,
+      # where the compiler fuses a multiply into an add as it does on arm64,
+      # and on 386, where math.FMA is software.  bash, for the reason given
+      # on the step above.
       - name: Deterministic math golden (amd64, amd64 v3, 386)
         shell: bash
         run: |

@@ -2,7 +2,8 @@
 //
 // Adapted from Go 1.27.4's math/log1p.go, Copyright 2010 The Go Authors, under the
 // BSD-style license in the Go source distribution.  The changes are the ones
-// doc.go describes: every product is rounded on its own, and no assembly.
+// doc.go describes: math.FMA where Go's arm64 build fuses a product into
+// an add, each other product rounded on its own, and no assembly.
 
 package detmath
 
@@ -174,27 +175,39 @@ func Log1p(x float64) float64 {
 		}
 		f = u - 1.0 // Sqrt(2)/2 < u < Sqrt(2)
 	}
-	hfsq := float64(float64(0.5*f) * f)
+	// Go writes hfsq := 0.5 * f * f.  Go's arm64 build rounds hfsq for
+	// two of its uses below and fuses the product 0.5*f * f into the
+	// others, so the code keeps both hf and hfsq.
+	hf := float64(0.5 * f)
+	hfsq := float64(hf * f)
 	var s, R, z float64
 	if iu == 0 { // |f| < 2**-20
 		if f == 0 {
 			if k == 0 {
 				return 0
 			}
-			c += float64(float64(k) * Ln2Lo)
-			return float64(float64(k)*Ln2Hi) + c
+			c = math.FMA(float64(k), Ln2Lo, c)    // c += k*Ln2Lo
+			return math.FMA(float64(k), Ln2Hi, c) // k*Ln2Hi + c
 		}
-		R = float64(hfsq * (1.0 - float64(0.66666666666666666*f))) // avoid division
+		// Go writes R = hfsq * (1.0 - 0.66666666666666666*f).  The build
+		// fuses the inner product, and fuses the product by hfsq into
+		// each use of R, so R here is only the bracket.
+		R = math.FMA(-f, 0.66666666666666666, 1.0) // avoid division
 		if k == 0 {
-			return f - R
+			return math.FMA(-hfsq, R, f) // f - R
 		}
-		return float64(float64(k)*Ln2Hi) - ((R - (float64(float64(k)*Ln2Lo) + c)) - f)
+		// k*Ln2Hi - ((R - (k*Ln2Lo + c)) - f)
+		return math.FMA(float64(k), Ln2Hi, -(math.FMA(hfsq, R, -math.FMA(float64(k), Ln2Lo, c)) - f))
 	}
+	// Go writes R = z * (Lp1 + z*(Lp2+z*(Lp3+z*(Lp4+z*(Lp5+z*(Lp6+z*Lp7)))))).
+	// The build fuses each Horner step.
 	s = f / (2.0 + f)
 	z = float64(s * s)
-	R = float64(z * (Lp1 + float64(z*(Lp2+float64(z*(Lp3+float64(z*(Lp4+float64(z*(Lp5+float64(z*(Lp6+float64(z*Lp7)))))))))))))
+	R = float64(z * math.FMA(z, math.FMA(z, math.FMA(z, math.FMA(z, math.FMA(z, math.FMA(z, Lp7, Lp6), Lp5), Lp4), Lp3), Lp2), Lp1))
 	if k == 0 {
-		return f - (hfsq - float64(s*(hfsq+R)))
+		return f - math.FMA(-math.FMA(hf, f, R), s, hfsq) // f - (hfsq - s*(hfsq+R))
 	}
-	return float64(float64(k)*Ln2Hi) - ((hfsq - (float64(s*(hfsq+R)) + (float64(float64(k)*Ln2Lo) + c))) - f)
+	// k*Ln2Hi - ((hfsq - (s*(hfsq+R) + (k*Ln2Lo + c))) - f)
+	b := math.FMA(math.FMA(hf, f, R), s, math.FMA(float64(k), Ln2Lo, c))
+	return math.FMA(float64(k), Ln2Hi, -(math.FMA(hf, f, -b) - f))
 }

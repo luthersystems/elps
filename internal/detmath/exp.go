@@ -1,8 +1,10 @@
 // Copyright © 2026 The ELPS authors
 //
-// Adapted from Go 1.27.4's math/exp.go, Copyright 2009 The Go Authors, under the
-// BSD-style license in the Go source distribution.  The changes are the ones
-// doc.go describes: every product is rounded on its own, and no assembly.
+// Adapted from Go 1.27.4's math/exp_arm64.s and math/exp.go, Copyright 2009
+// and 2017 The Go Authors, under the BSD-style license in the Go source
+// distribution.  On arm64, Go's Exp is the assembly in exp_arm64.s, not the
+// Go code in exp.go.  This file is that assembly written in Go, step for
+// step, so that it gives the assembly's results on every CPU (see doc.go).
 
 package detmath
 
@@ -93,6 +95,11 @@ import "math"
 //
 // Very large values overflow to 0 or +Inf.
 // Very small values underflow to 1.
+//
+// Exp is archExp of Go 1.27.4's exp_arm64.s.  The assembly fuses five of
+// its multiply-adds, in other places than the compiler would fuse exp.go,
+// and scales the result by 2**k with its own short form of Ldexp.  Each
+// step below is one instruction, or a few, of the assembly, in its order.
 func Exp(x float64) float64 {
 	const (
 		Ln2Hi = 6.93147180369123816490e-01
@@ -102,38 +109,7 @@ func Exp(x float64) float64 {
 		Overflow  = 7.09782712893383973096e+02
 		Underflow = -7.45133219101941108420e+02
 		NearZero  = 1.0 / (1 << 28) // 2**-28
-	)
 
-	// special cases
-	switch {
-	case math.IsNaN(x):
-		return x
-	case x > Overflow: // handles case where x is +∞
-		return math.Inf(1)
-	case x < Underflow: // handles case where x is -∞
-		return 0
-	case -NearZero < x && x < NearZero:
-		return 1 + x
-	}
-
-	// reduce; computed as r = hi - lo for extra precision.
-	var k int
-	switch {
-	case x < 0:
-		k = int(float64(Log2e*x) - 0.5)
-	case x > 0:
-		k = int(float64(Log2e*x) + 0.5)
-	}
-	hi := x - float64(float64(k)*Ln2Hi)
-	lo := float64(float64(k) * Ln2Lo)
-
-	// compute
-	return expmulti(hi, lo, k)
-}
-
-// expmulti returns e**r × 2**k where r = hi - lo and |r| ≤ ln(2)/2.
-func expmulti(hi, lo float64, k int) float64 {
-	const (
 		P1 = 1.66666666666666657415e-01  /* 0x3FC55555; 0x55555555 */
 		P2 = -2.77777777770155933842e-03 /* 0xBF66C16C; 0x16BEBD93 */
 		P3 = 6.61375632143793436117e-05  /* 0x3F11566A; 0xAF25DE2C */
@@ -141,9 +117,59 @@ func expmulti(hi, lo float64, k int) float64 {
 		P5 = 4.13813679705723846039e-08  /* 0x3E663769; 0x72BEA4D0 */
 	)
 
+	// special cases, in the assembly's order
+	switch {
+	case math.IsNaN(x):
+		return x
+	case x > Overflow: // handles case where x is +∞
+		return math.Inf(1)
+	case x < Underflow: // handles case where x is -∞
+		return 0
+	case math.Abs(x) < NearZero:
+		return 1 + x
+	}
+
+	// argument reduction, x = k*ln2 + r,  |r| <= 0.5*ln2, computed as
+	// r = hi - lo for extra precision.  The assembly rounds Log2e*x +- 0.5
+	// once (FMADDD, FNMSUBD) and truncates it toward zero (FCVTZSD).  x is
+	// within (Underflow, Overflow) here, so k fits an int64.
+	var kf float64
+	if x < 0 {
+		kf = math.FMA(Log2e, x, -0.5)
+	} else {
+		kf = math.FMA(Log2e, x, 0.5)
+	}
+	k := int64(kf)
+	kf = float64(k)
+	hi := math.FMA(-kf, Ln2Hi, x) // x - k*Ln2Hi, rounded once (FMSUBD)
+	lo := float64(kf * Ln2Lo)
 	r := hi - lo
+
+	// compute y = e**r, each step of the polynomial rounded once (FMADDD)
 	t := float64(r * r)
-	c := r - float64(t*(P1+float64(t*(P2+float64(t*(P3+float64(t*(P4+float64(t*P5)))))))))
+	p := math.FMA(P5, t, P4)
+	p = math.FMA(p, t, P3)
+	p = math.FMA(p, t, P2)
+	p = math.FMA(p, t, P1)
+	c := math.FMA(-p, t, r) // r - t*p, rounded once (FMSUBD)
 	y := 1 - ((lo - float64(r*c)/(2-c)) - hi)
-	return ldexp(y, k)
+
+	// The assembly's short Ldexp(y, k).  It adds k to the exponent field
+	// of y.  For a result below the normal range, the sum is below 1: it
+	// adds 52 more and multiplies by 2**-52, which rounds once.  It checks
+	// for nothing else, unlike ldexp.  y is in about [0.71, 1.42], so its
+	// sign bit is clear and its exponent field is 1022 or 1023.  Since
+	// x > Underflow, the sum is at least -52.  At -52 it adds up to 0,
+	// which drops the leading bit of y, and Exp returns 0 where the
+	// nearest float64 is 2**-1074 (x in about (Underflow, -744.79]).  Go's
+	// arm64 Exp returns the same, so the package keeps it.
+	bits := math.Float64bits(y)
+	e := int64(bits>>52) + k
+	m := 1.0
+	if e < 1 {
+		e += 52
+		m = 1.0 / (1 << 52) // 2**-52
+	}
+	bits = bits&(1<<52-1) | uint64(e)<<52 //nolint:gosec // G115: e is 0..1023 here, by the bounds above
+	return float64(m * math.Float64frombits(bits))
 }

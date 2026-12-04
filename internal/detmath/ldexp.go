@@ -2,8 +2,9 @@
 //
 // Adapted from Go 1.27.4's math/ldexp.go and math/bits.go, Copyright 2009
 // and 2010 The Go Authors, under the BSD-style license in the Go source
-// distribution.  The changes are the ones doc.go describes: every product is
-// rounded on its own, and no assembly.
+// distribution.  The changes are the ones doc.go describes: math.FMA where
+// Go's arm64 build fuses a product into an add, each other product rounded
+// on its own, and no assembly.
 
 package detmath
 

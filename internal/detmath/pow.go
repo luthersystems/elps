@@ -2,7 +2,8 @@
 //
 // Adapted from Go 1.27.4's math/pow.go, Copyright 2009 The Go Authors, under the
 // BSD-style license in the Go source distribution.  The changes are the ones
-// doc.go describes: every product is rounded on its own, and no assembly.
+// doc.go describes: math.FMA where Go's arm64 build fuses a product into
+// an add, each other product rounded on its own, and no assembly.
 
 package detmath
 
@@ -144,12 +145,18 @@ func Pow(x, y float64) float64 {
 			a1 = float64(a1 * x1)
 			ae += xe
 		}
-		x1 = float64(x1 * x1)
+		// Go writes x1 *= x1, then x1 += x1 if x1 < .5.  Go's arm64
+		// build fuses the product into the add: it computes x1*x1 +
+		// x1*x1 with the first product rounded and the second exact.
+		// That is always twice the rounded product, so it equals x1 + x1,
+		// but the code does what the build does.
+		sq := float64(x1 * x1)
 		xe <<= 1
-		if x1 < .5 {
-			x1 += x1
+		if sq < .5 {
+			sq = math.FMA(x1, x1, sq)
 			xe--
 		}
+		x1 = sq
 	}
 
 	// ans = a1*2**ae

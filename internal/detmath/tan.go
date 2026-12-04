@@ -2,7 +2,8 @@
 //
 // Adapted from Go 1.27.4's math/tan.go, Copyright 2011 The Go Authors, under the
 // BSD-style license in the Go source distribution.  The changes are the ones
-// doc.go describes: every product is rounded on its own, and no assembly.
+// doc.go describes: math.FMA where Go's arm64 build fuses a product into
+// an add, each other product rounded on its own, and no assembly.
 
 package detmath
 
@@ -85,11 +86,6 @@ var _tanQ = [...]float64{
 //	Tan(±Inf) = NaN
 //	Tan(NaN) = NaN
 func Tan(x float64) float64 {
-	const (
-		PI4A = 7.85398125648498535156e-1  // 0x3fe921fb40000000, Pi/4 split into three parts
-		PI4B = 3.77489470793079817668e-8  // 0x3e64442d00000000,
-		PI4C = 2.69515142907905952645e-15 // 0x3ce8469898cc5170,
-	)
 	// special cases
 	switch {
 	case x == 0 || math.IsNaN(x):
@@ -118,12 +114,21 @@ func Tan(x float64) float64 {
 			y++
 		}
 
-		z = ((x - float64(y*PI4A)) - float64(y*PI4B)) - float64(y*PI4C)
+		z = reduce(x, y)
 	}
 	zz := float64(z * z)
 
 	if zz > 1e-14 {
-		y = z + float64(z*(float64(zz*(float64((float64(_tanP[0]*zz)+_tanP[1])*zz)+_tanP[2]))/(float64((float64((float64((zz+_tanQ[1])*zz)+_tanQ[2])*zz)+_tanQ[3])*zz)+_tanQ[4])))
+		// Go writes this as
+		//
+		//	y = z + z*(zz*(((_tanP[0]*zz)+_tanP[1])*zz+_tanP[2])/((((zz+_tanQ[1])*zz+_tanQ[2])*zz+_tanQ[3])*zz+_tanQ[4]))
+		//
+		// Go's arm64 build fuses each Horner step and the last add.  In
+		// the first step of the denominator, zz+_tanQ[1], it fuses the
+		// product z*z of zz instead of using the rounded zz.
+		num := float64(zz * math.FMA(math.FMA(_tanP[0], zz, _tanP[1]), zz, _tanP[2]))
+		den := math.FMA(math.FMA(math.FMA(math.FMA(z, z, _tanQ[1]), zz, _tanQ[2]), zz, _tanQ[3]), zz, _tanQ[4])
+		y = math.FMA(z, num/den, z)
 	} else {
 		y = z
 	}

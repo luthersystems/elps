@@ -2,7 +2,8 @@
 //
 // Adapted from Go 1.27.4's math/trig_reduce.go, Copyright 2018 The Go Authors, under the
 // BSD-style license in the Go source distribution.  The changes are the ones
-// doc.go describes: every product is rounded on its own, and no assembly.
+// doc.go describes: math.FMA where Go's arm64 build fuses a product into
+// an add, each other product rounded on its own, and no assembly.
 
 package detmath
 

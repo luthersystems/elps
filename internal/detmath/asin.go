@@ -2,7 +2,8 @@
 //
 // Adapted from Go 1.27.4's math/asin.go, Copyright 2009 The Go Authors, under the
 // BSD-style license in the Go source distribution.  The changes are the ones
-// doc.go describes: every product is rounded on its own, and no assembly.
+// doc.go describes: math.FMA where Go's arm64 build fuses a product into
+// an add, each other product rounded on its own, and no assembly.
 
 package detmath
 
@@ -34,7 +35,9 @@ func Asin(x float64) float64 {
 		return math.NaN() // special case
 	}
 
-	temp := math.Sqrt(1 - float64(x*x))
+	// Go writes Sqrt(1 - x*x).  Go's arm64 build fuses the product into
+	// the subtract.
+	temp := math.Sqrt(math.FMA(-x, x, 1))
 	if x > 0.7 {
 		temp = math.Pi/2 - satan(temp/x)
 	} else {

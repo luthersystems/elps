@@ -2,7 +2,8 @@
 //
 // Adapted from Go 1.27.4's math/sinh.go, Copyright 2009 The Go Authors, under the
 // BSD-style license in the Go source distribution.  The changes are the ones
-// doc.go describes: every product is rounded on its own, and no assembly.
+// doc.go describes: math.FMA where Go's arm64 build fuses a product into
+// an add, each other product rounded on its own, and no assembly.
 
 package detmath
 
@@ -55,9 +56,18 @@ func Sinh(x float64) float64 {
 		temp = float64((ex - 1/ex) * 0.5)
 
 	default:
+		// Go writes this as
+		//
+		//	sq := x * x
+		//	temp = (((P3*sq+P2)*sq+P1)*sq + P0) * x
+		//	temp = temp / (((sq+Q2)*sq+Q1)*sq + Q0)
+		//
+		// Go's arm64 build fuses each Horner step.  In the first step of
+		// the denominator, sq+Q2, it fuses the product x*x of sq instead
+		// of using the rounded sq.
 		sq := float64(x * x)
-		temp = float64((float64((float64((float64(P3*sq)+P2)*sq)+P1)*sq) + P0) * x)
-		temp = temp / (float64((float64((sq+Q2)*sq)+Q1)*sq) + Q0)
+		temp = float64(math.FMA(math.FMA(math.FMA(P3, sq, P2), sq, P1), sq, P0) * x)
+		temp = temp / math.FMA(math.FMA(math.FMA(x, x, Q2), sq, Q1), sq, Q0)
 	}
 
 	if sign {

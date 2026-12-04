@@ -2,7 +2,8 @@
 //
 // Adapted from Go 1.27.4's math/sin.go, Copyright 2011 The Go Authors, under the
 // BSD-style license in the Go source distribution.  The changes are the ones
-// doc.go describes: every product is rounded on its own, and no assembly.
+// doc.go describes: math.FMA where Go's arm64 build fuses a product into
+// an add, each other product rounded on its own, and no assembly.
 
 package detmath
 
@@ -113,6 +114,46 @@ var _cos = [...]float64{
 	4.16666666666665929218e-2,   // 0x3fa555555555554b
 }
 
+// Pi/4 split into three parts, for reduce.
+const (
+	PI4A = 7.85398125648498535156e-1  // 0x3fe921fb40000000
+	PI4B = 3.77489470793079817668e-8  // 0x3e64442d00000000
+	PI4C = 2.69515142907905952645e-15 // 0x3ce8469898cc5170
+)
+
+// reduce returns x - y*Pi/4 for Sin, Cos and Tan, with y the multiple of
+// Pi/4 they found.  Go writes it as
+//
+//	z = ((x - y*PI4A) - y*PI4B) - y*PI4C
+//
+// and Go's arm64 build fuses each product into its subtract.  PI4A and
+// PI4B have few bits, so y*PI4A and y*PI4B are exact for every y the
+// functions pass, which is below 2**30, and fusing them changes nothing.
+// y*PI4C is not exact, so its fused subtract is one place where arm64 and
+// a CPU that does not fuse can differ.
+func reduce(x, y float64) float64 {
+	return math.FMA(-y, PI4C, math.FMA(-y, PI4B, math.FMA(-y, PI4A, x)))
+}
+
+// sinPoly and cosPoly are the last step of Sin and Cos, the polynomials in
+// zz = z*z.  Go writes them as
+//
+//	y = z + z*zz*((((((_sin[0]*zz)+_sin[1])*zz+_sin[2])*zz+_sin[3])*zz+_sin[4])*zz+_sin[5])
+//	y = 1.0 - 0.5*zz + zz*zz*((((((_cos[0]*zz)+_cos[1])*zz+_cos[2])*zz+_cos[3])*zz+_cos[4])*zz+_cos[5])
+//
+// Go's arm64 build fuses each Horner step, the product 0.5*zz into its
+// subtract, and the product by the polynomial into the last add.  It
+// rounds z*zz and zz*zz on their own.
+func sinPoly(z, zz float64) float64 {
+	p := math.FMA(math.FMA(math.FMA(math.FMA(math.FMA(_sin[0], zz, _sin[1]), zz, _sin[2]), zz, _sin[3]), zz, _sin[4]), zz, _sin[5])
+	return math.FMA(float64(z*zz), p, z)
+}
+
+func cosPoly(zz float64) float64 {
+	p := math.FMA(math.FMA(math.FMA(math.FMA(math.FMA(_cos[0], zz, _cos[1]), zz, _cos[2]), zz, _cos[3]), zz, _cos[4]), zz, _cos[5])
+	return math.FMA(float64(zz*zz), p, math.FMA(-zz, 0.5, 1.0))
+}
+
 // Cos returns the cosine of the radian argument x.
 //
 // Special cases are:
@@ -120,11 +161,6 @@ var _cos = [...]float64{
 //	Cos(±Inf) = NaN
 //	Cos(NaN) = NaN
 func Cos(x float64) float64 {
-	const (
-		PI4A = 7.85398125648498535156e-1  // 0x3fe921fb40000000, Pi/4 split into three parts
-		PI4B = 3.77489470793079817668e-8  // 0x3e64442d00000000,
-		PI4C = 2.69515142907905952645e-15 // 0x3ce8469898cc5170,
-	)
 	// special cases
 	switch {
 	case math.IsNaN(x) || math.IsInf(x, 0):
@@ -148,8 +184,8 @@ func Cos(x float64) float64 {
 			j++
 			y++
 		}
-		j &= 7                                                          // octant modulo 2Pi radians (360 degrees)
-		z = ((x - float64(y*PI4A)) - float64(y*PI4B)) - float64(y*PI4C) // Extended precision modular arithmetic
+		j &= 7           // octant modulo 2Pi radians (360 degrees)
+		z = reduce(x, y) // Extended precision modular arithmetic
 	}
 
 	if j > 3 {
@@ -162,9 +198,9 @@ func Cos(x float64) float64 {
 
 	zz := float64(z * z)
 	if j == 1 || j == 2 {
-		y = z + float64(float64(z*zz)*(float64((float64((float64((float64((float64(_sin[0]*zz)+_sin[1])*zz)+_sin[2])*zz)+_sin[3])*zz)+_sin[4])*zz)+_sin[5]))
+		y = sinPoly(z, zz)
 	} else {
-		y = 1.0 - float64(0.5*zz) + float64(float64(zz*zz)*(float64((float64((float64((float64((float64(_cos[0]*zz)+_cos[1])*zz)+_cos[2])*zz)+_cos[3])*zz)+_cos[4])*zz)+_cos[5]))
+		y = cosPoly(zz)
 	}
 	if sign {
 		y = -y
@@ -180,11 +216,6 @@ func Cos(x float64) float64 {
 //	Sin(±Inf) = NaN
 //	Sin(NaN) = NaN
 func Sin(x float64) float64 {
-	const (
-		PI4A = 7.85398125648498535156e-1  // 0x3fe921fb40000000, Pi/4 split into three parts
-		PI4B = 3.77489470793079817668e-8  // 0x3e64442d00000000,
-		PI4C = 2.69515142907905952645e-15 // 0x3ce8469898cc5170,
-	)
 	// special cases
 	switch {
 	case x == 0 || math.IsNaN(x):
@@ -213,8 +244,8 @@ func Sin(x float64) float64 {
 			j++
 			y++
 		}
-		j &= 7                                                          // octant modulo 2Pi radians (360 degrees)
-		z = ((x - float64(y*PI4A)) - float64(y*PI4B)) - float64(y*PI4C) // Extended precision modular arithmetic
+		j &= 7           // octant modulo 2Pi radians (360 degrees)
+		z = reduce(x, y) // Extended precision modular arithmetic
 	}
 	// reflect in x axis
 	if j > 3 {
@@ -223,9 +254,9 @@ func Sin(x float64) float64 {
 	}
 	zz := float64(z * z)
 	if j == 1 || j == 2 {
-		y = 1.0 - float64(0.5*zz) + float64(float64(zz*zz)*(float64((float64((float64((float64((float64(_cos[0]*zz)+_cos[1])*zz)+_cos[2])*zz)+_cos[3])*zz)+_cos[4])*zz)+_cos[5]))
+		y = cosPoly(zz)
 	} else {
-		y = z + float64(float64(z*zz)*(float64((float64((float64((float64((float64(_sin[0]*zz)+_sin[1])*zz)+_sin[2])*zz)+_sin[3])*zz)+_sin[4])*zz)+_sin[5]))
+		y = sinPoly(z, zz)
 	}
 	if sign {
 		y = -y

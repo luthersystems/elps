@@ -144,14 +144,15 @@ floating-point arithmetic.
 
 A float result of `pow`, and of the `math` functions that round (`exp`,
 `ln`, `log`, and the trigonometric and hyperbolic functions and their
-inverses), is the same on every CPU. Go's `math` package does not promise
-that: some of its functions are assembly on some CPUs, and the compiler may
-fuse a multiply and an add into one instruction that rounds once, as it does
-on arm64. So elps computes these with its own copy of Go's algorithms, in
-which each product is rounded on its own. A program run on several machines
-that must agree, such as a phylum on substrate's endorsing peers, gets the
-same bits on each. A result can differ in the last bit from Go's `math`
-package on the same machine.
+inverses), is the same on every CPU. It is the result Go 1.27's `math`
+package gives on arm64. Go's `math` package does not give one result on
+every CPU. Some of its functions are assembly on some CPUs, and the compiler
+may fuse a multiply and an add into one instruction that rounds once, as it
+does on arm64. So elps computes these with its own copy of Go's code, which
+fuses where Go's arm64 build fuses, on every CPU. A program run on several
+machines that must agree, such as a phylum on substrate's endorsing peers,
+gets the same bits on each. On a CPU other than arm64, a result can differ
+in the last bit from Go's `math` package on that machine.
 
 `max` and `min` propagate NaN regardless of its argument position. If all
 arguments are ints, the result remains an int. Comparisons such as `<` over

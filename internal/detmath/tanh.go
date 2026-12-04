@@ -2,7 +2,8 @@
 //
 // Adapted from Go 1.27.4's math/tanh.go, Copyright 2009 The Go Authors, under the
 // BSD-style license in the Go source distribution.  The changes are the ones
-// doc.go describes: every product is rounded on its own, and no assembly.
+// doc.go describes: math.FMA where Go's arm64 build fuses a product into
+// an add, each other product rounded on its own, and no assembly.
 
 package detmath
 
@@ -95,8 +96,19 @@ func Tanh(x float64) float64 {
 		if x == 0 {
 			return x
 		}
+		// Go writes this as
+		//
+		//	s := x * x
+		//	z = x + x*s*((tanhP[0]*s+tanhP[1])*s+tanhP[2])/(((s+tanhQ[0])*s+tanhQ[1])*s+tanhQ[2])
+		//
+		// Go's arm64 build fuses each Horner step.  In the first step of
+		// the denominator, s+tanhQ[0], it fuses the product x*x of s
+		// instead of using the rounded s.  The last add is of a quotient,
+		// so nothing fuses into it.
 		s := float64(x * x)
-		z = x + float64(float64(x*s)*(float64((float64(tanhP[0]*s)+tanhP[1])*s)+tanhP[2]))/(float64((float64((s+tanhQ[0])*s)+tanhQ[1])*s)+tanhQ[2])
+		num := float64(float64(x*s) * math.FMA(math.FMA(tanhP[0], s, tanhP[1]), s, tanhP[2]))
+		den := math.FMA(math.FMA(math.FMA(x, x, tanhQ[0]), s, tanhQ[1]), s, tanhQ[2])
+		z = x + num/den
 	}
 	return z
 }

@@ -22,12 +22,15 @@ import (
 // runs and for an input it tries; these fail on any machine.
 
 // exactMath are the math functions whose results are exact, or defined to
-// the last bit by IEEE 754 (Sqrt), on every CPU.  The package may call no
-// other math function: the others are assembly on some CPUs, or Go code
-// that the compiler may fuse.
+// the last bit by IEEE 754 (FMA and Sqrt), on every CPU.  Go's math.FMA
+// rounds once on every CPU: it is one instruction where the CPU has one,
+// and exact software where it does not.  The package may call no other
+// math function: the others are assembly on some CPUs, or Go code that
+// the compiler may fuse.
 var exactMath = map[string]bool{
 	"Abs":             true,
 	"Copysign":        true,
+	"FMA":             true,
 	"Float64bits":     true,
 	"Float64frombits": true,
 	"Frexp":           true,
@@ -75,7 +78,8 @@ func loadPackage(t *testing.T) (*token.FileSet, []*ast.File, *types.Info) {
 // of a float64 conversion, and a float x *= y.  The compiler may fuse any
 // other product into an add or a subtract, even one in a later statement or
 // in a function the product is inlined into, and a CPU that fuses then
-// gives a different last bit.
+// gives a different last bit.  Where Go's arm64 build fuses, the package
+// calls math.FMA, which has no product for a compiler to fuse.
 func TestEveryProductIsRounded(t *testing.T) {
 	fset, files, info := loadPackage(t)
 	isFloat := func(e ast.Expr) bool {
@@ -134,8 +138,8 @@ func TestEveryProductIsRounded(t *testing.T) {
 	}
 	// A check that finds nothing to check passes for the wrong reason, for
 	// example if the files stopped parsing as the package.
-	if products < 100 {
-		t.Errorf("found %d float products, want the package's 150 or so", products)
+	if products < 40 {
+		t.Errorf("found %d float products, want the package's 50 or so", products)
 	}
 }
 

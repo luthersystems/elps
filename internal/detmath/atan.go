@@ -2,7 +2,8 @@
 //
 // Adapted from Go 1.27.4's math/atan.go, Copyright 2009 The Go Authors, under the
 // BSD-style license in the Go source distribution.  The changes are the ones
-// doc.go describes: every product is rounded on its own, and no assembly.
+// doc.go describes: math.FMA where Go's arm64 build fuses a product into
+// an add, each other product rounded on its own, and no assembly.
 
 package detmath
 
@@ -69,10 +70,19 @@ func xatan(x float64) float64 {
 		Q3 = +4.853903996359136964868e+02
 		Q4 = +1.945506571482613964425e+02
 	)
+	// Go writes this as
+	//
+	//	z := x * x
+	//	z = z * ((((P0*z+P1)*z+P2)*z+P3)*z + P4) / (((((z+Q0)*z+Q1)*z+Q2)*z+Q3)*z + Q4)
+	//	z = x*z + x
+	//
+	// Go's arm64 build fuses each Horner step and the last line.  In the
+	// first step of the denominator, z+Q0, it fuses the product x*x of z
+	// instead of using the rounded z.
 	z := float64(x * x)
-	z = float64(z*(float64((float64((float64((float64(P0*z)+P1)*z)+P2)*z)+P3)*z)+P4)) / (float64((float64((float64((float64((z+Q0)*z)+Q1)*z)+Q2)*z)+Q3)*z) + Q4)
-	z = float64(x*z) + x
-	return z
+	num := float64(z * math.FMA(math.FMA(math.FMA(math.FMA(P0, z, P1), z, P2), z, P3), z, P4))
+	den := math.FMA(math.FMA(math.FMA(math.FMA(math.FMA(x, x, Q0), z, Q1), z, Q2), z, Q3), z, Q4)
+	return math.FMA(x, num/den, x)
 }
 
 // satan reduces its argument (known to be positive)
