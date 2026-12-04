@@ -70,11 +70,13 @@
 // TestSameAsGo compares each function with Go 1.27.4's math on arm64 over
 // about 15 million inputs.  A sweep can miss a wrong step that changes the
 // result for only a few inputs, so TestSameRoundingsAsGo compiles the
-// package and Go's math for arm64 and checks that each function rounds at
-// the same steps as Go's.  TestEveryProductIsRounded and TestOnlyExactMath
-// fail a change that breaks the rules above.  TestGolden pins the results
-// of a seeded sweep of inputs.  CI runs TestSameAsGo on arm64,
-// TestSameRoundingsAsGo on every runner, and TestGolden on arm64, on amd64
+// package and Go's math for arm64 and checks that each function has as
+// many fused multiply-adds, products, adds, divides and square roots as
+// Go's.  TestEveryProductIsRounded and TestOnlyExactMath fail a change that
+// breaks the rules above.  TestGolden pins the results of a seeded sweep of
+// inputs.  CI runs TestSameAsGo on arm64, and TestGolden on arm64, on amd64
 // at GOAMD64=v1 and v3, and on 386.  So a result that depends on the CPU
-// fails CI.
+// fails CI.  TestSameRoundingsAsGo needs the go command of Go 1.27.4.  CI
+// runs it in the arm64 step that names that release, and on every runner
+// while go.mod names that release as its toolchain.
 package detmath

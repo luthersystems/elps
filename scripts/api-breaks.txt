@@ -32,6 +32,17 @@
 # An override that expires between the PR going green and its merge turns the
 # post-merge push run on main red, so leave margin past the merge date.
 #
+# RESULT CHANGES
+# --------------
+# A change of what a Lisp function returns, with its name and formals kept,
+# can break a caller as a removal can.  The gate compares names and
+# formals, not results, so it cannot find such a change.  Record it here
+# anyway, so that the next release's notes list it under "Breaking
+# changes": surface `lisp`, the symbol in the form the gate prints (`math:*`
+# for several functions of one package), and a reason that says which
+# results change and which stay.  The gate reports such an entry as
+# `override-unmatched` from the start, which never fails it.
+#
 # FORMAT
 # ------
 # One override per line, five `|`-separated fields.  Blank lines and lines

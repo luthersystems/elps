@@ -4990,15 +4990,15 @@ else
 	bad "deterministic math golden lost cross-CPU CI coverage (internal/detmath)"
 fi
 
-# TestSameAsGo and TestSameRoundingsAsGo are the proof that
+# TestSameAsGo and TestSameRoundingsAsGo are the check that
 # internal/detmath gives the results Go's math gives on arm64.  Both need
 # the Go release detmath copies, and TestSameAsGo needs arm64 too.
 # Elsewhere they skip, and a skip passes.  So the ARM64 job must keep the
 # step that runs them with GOTOOLCHAIN set to that release, the one
 # gomath_test.go names in copiedGo, and with DETMATH_SAME_AS_GO=1, which
 # makes the tests fail where they would skip.  Without the step, a
-# toolchain bump in go.mod would turn the proof into a skip with every
-# check green.
+# toolchain bump in go.mod would turn the check into a skip with every
+# other check green.
 DETMATH_GO="$(sed -n 's/^const copiedGo = "\(go[0-9][0-9.]*\)"$/\1/p' "${REPO_ROOT}/internal/detmath/gomath_test.go")"
 DETMATH_ARM64_STEP="$(sed -n '/- name: Deterministic math matches Go/,/^$/p' <<<"$GOLDEN_LINUX_JOB")"
 if [ -n "$DETMATH_GO" ] \

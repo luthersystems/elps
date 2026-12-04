@@ -148,10 +148,12 @@ var cases = []testCase{
 	{name: "Log", golden: "643a679607222645", det: unary(Log), std: unary(math.Log), inputs: one(
 		[2]float64{0, 1e6}, [2]float64{0.5, 2}, [2]float64{0.999999, 1.000001},
 	)},
-	// The amounts of money in cents up to 1000.00: the review that found
-	// the CPU split counted it in these.
-	{name: "Log cents", golden: "0f7cc70630aab93b", det: unary(Log), std: unary(math.Log), inputs: func(_ *rand.Rand, _ int, try func(x, y float64)) {
-		for i := range 100000 {
+	// The amounts of money in cents from 0.01: the review that found the
+	// CPU split counted it in these.  They go up to 1000.00, or further
+	// when a test asks for more than 100000 inputs.  TestSameAsGo asks for
+	// more, and checks that each case tries as many as it asked for.
+	{name: "Log cents", golden: "0f7cc70630aab93b", det: unary(Log), std: unary(math.Log), inputs: func(_ *rand.Rand, n int, try func(x, y float64)) {
+		for i := range max(n, 100000) {
 			try(float64(i+1)/100, 0)
 		}
 	}},

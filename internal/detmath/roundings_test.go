@@ -49,24 +49,31 @@ var sameRoundings = [][2]string{
 // inlined, the counts of its callers fall, and the test fails.
 var inlined = []string{"cosPoly", "reduce", "sinPoly"}
 
-// TestSameRoundingsAsGo checks that each function rounds at the same steps
-// as Go's math on arm64.  It needs no arm64 machine.  It compiles Go's math
-// package and this package for linux/arm64 with the go command, and reads
-// each function's instructions from the compiler's listing (-gcflags=-S).
-// Each function must have as many fused multiply-adds, products, adds,
-// divides and square roots as its pair in Go's math.  Exp must have as many
-// as archExp in Go's exp_arm64.s.  The test compares the counts and not the
-// order, because the compiler can order independent steps differently in
-// the two copies.
+// TestSameRoundingsAsGo checks that each function rounds as many times, in
+// each way, as Go's math on arm64.  It needs no arm64 machine.  It compiles
+// Go's math package and this package for linux/arm64 with the go command,
+// and reads each function's instructions from the compiler's listing
+// (-gcflags=-S).  Each function must have as many fused multiply-adds,
+// products, adds, divides and square roots as its pair in Go's math.  Exp
+// must have as many as archExp in Go's exp_arm64.s.  The test compares the
+// counts and not the order.  The compiler orders independent steps
+// differently in the two copies of Sin, Cos and Asinh, and the assembly of
+// Exp computes two independent steps in the other order.
 //
 // Each fused step of the package is written by hand, to fuse where Go's
 // arm64 build fuses, so a step can be copied wrong.  TestSameAsGo and
 // TestGolden compare results over many inputs, and a wrong step that
 // changes the result for only a few inputs can pass them.  For one, the
 // innermost fused step of Log's polynomial, written as a product and an
-// add, changed no result that TestGolden pins.  This test counts every
-// step, so it fails that change.  TestSameAsGo checks that the steps
-// compute the same values.
+// add, changed no result that TestGolden pins.  That change has one fused
+// step fewer, and one product and one add more, so this test fails it.
+//
+// The counts do not show which values a step takes.  A step that fuses
+// the wrong one of two products, as in a*b + c*d, keeps the counts and
+// passes this test, as does a sum taken in another order.  TestSameAsGo and
+// TestGolden catch such a step where it changes results.  For one, with
+// the two products of Log's s*(hfsq+R) + k*Ln2Lo swapped, TestGolden fails
+// for Log, Pow, Asinh and Acosh.
 //
 // Another Go release can compile Go's math to other steps, so the test
 // needs the go command of the release the package copies.  It skips

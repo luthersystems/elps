@@ -158,11 +158,14 @@ func Exp(x float64) float64 {
 	// of y.  For a result below the normal range, the sum is below 1: it
 	// adds 52 more and multiplies by 2**-52, which rounds once.  It checks
 	// for nothing else, unlike ldexp.  y is in about [0.71, 1.42], so its
-	// sign bit is clear and its exponent field is 1022 or 1023.  Since
-	// x > Underflow, the sum is at least -52.  At -52 it adds up to 0,
-	// which drops the leading bit of y, and Exp returns 0 where the
-	// nearest float64 is 2**-1074 (x in about (Underflow, -744.79]).  Go's
-	// arm64 Exp returns the same, so the package keeps it.
+	// sign bit is clear and its exponent field is 1022 or 1023.  x is at
+	// most Overflow, just below 1024*ln2, so k is at most 1024, and y is
+	// below 1 when k is 1024.  So the sum is at most 2046, and fits the
+	// 11-bit field.  x is at least Underflow, so the sum is at least -52.
+	// At -52 it adds up to 0, which drops the leading bit of y, and Exp
+	// returns 0 where the nearest float64 is 2**-1074 (x in about
+	// [Underflow, -744.79]).  Go's arm64 Exp returns the same, so the
+	// package keeps it.
 	bits := math.Float64bits(y)
 	e := int64(bits>>52) + k
 	m := 1.0
@@ -170,6 +173,6 @@ func Exp(x float64) float64 {
 		e += 52
 		m = 1.0 / (1 << 52) // 2**-52
 	}
-	bits = bits&(1<<52-1) | uint64(e)<<52 //nolint:gosec // G115: e is 0..1023 here, by the bounds above
+	bits = bits&(1<<52-1) | uint64(e)<<52 //nolint:gosec // G115: e is 0..2046 here, by the bounds above
 	return float64(m * math.Float64frombits(bits))
 }

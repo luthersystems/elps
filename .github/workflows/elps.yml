@@ -168,15 +168,17 @@ jobs:
       - name: Tests
         run: make test
 
-      # The proof that internal/detmath gives the results Go's math gives on
-      # arm64.  TestSameAsGo compares each function with Go's math over
+      # The check that internal/detmath gives the results Go's math gives
+      # on arm64.  TestSameAsGo compares each function with Go's math over
       # about 15 million inputs.  TestSameRoundingsAsGo compiles both for
-      # arm64 and checks that each function rounds at the same steps, which
-      # covers inputs a sweep misses.  Both need Go 1.27.4, the release
-      # detmath copies, and TestSameAsGo needs arm64 too, so they skip
-      # elsewhere.  `make test` above runs them with the release go.mod
-      # names.  This step names the copied release itself, so a toolchain
-      # bump in go.mod cannot turn the proof into a skip.
+      # arm64 and checks that each function has as many fused multiply-adds,
+      # products, adds, divides and square roots, so a step that fuses where
+      # Go's build does not, or the reverse, fails even where no input of
+      # the sweep shows it.  Both need Go 1.27.4, the release detmath
+      # copies, and TestSameAsGo needs arm64 too, so they skip elsewhere.
+      # `make test` above runs them with the release go.mod names.  This
+      # step names the copied release itself, so a toolchain bump in go.mod
+      # cannot turn the check into a skip.
       # DETMATH_SAME_AS_GO=1 makes the tests fail where they would skip.
       # scripts/ci-gates-test.sh checks that this step stays, with the
       # release the tests name.
@@ -296,7 +298,12 @@ jobs:
       # where math.FMA checks the CPU for FMA as it runs, at GOAMD64=v3,
       # where the compiler fuses a multiply into an add as it does on arm64,
       # and on 386, where math.FMA is software.  bash, for the reason given
-      # on the step above.
+      # on the step above.  A GOAMD64=v3 binary needs AVX2, BMI2, FMA and the
+      # other x86-64-v3 features, which GitHub's hosted runners have.  On a
+      # CPU without them, Go stops the test binary as it starts ("This
+      # program can only be run on AMD64 processors with v3
+      # microarchitecture support"), so the step fails and cannot pass
+      # without the v3 run.
       - name: Deterministic math golden (amd64, amd64 v3, 386)
         shell: bash
         run: |
