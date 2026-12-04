@@ -152,7 +152,10 @@ does on arm64. So elps computes these with its own copy of Go's code, which
 fuses where Go's arm64 build fuses, on every CPU. A program run on several
 machines that must agree, such as a phylum on substrate's endorsing peers,
 gets the same bits on each. On a CPU other than arm64, a result can differ
-in the last bit from Go's `math` package on that machine.
+from Go's `math` package on that machine, most often in the last bit. A few
+differ more, where Go's amd64 `math` is wrong: for example `ln` of a number
+below 2.2e-308, and `exp` of a number near 709.6, which it gives as
+infinity.
 
 `max` and `min` propagate NaN regardless of its argument position. If all
 arguments are ints, the result remains an int. Comparisons such as `<` over

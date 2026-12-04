@@ -14,11 +14,11 @@ import (
 // copiedGo is the Go release whose math package the package copies.
 const copiedGo = "go1.27.4"
 
-// requireEnv, set to 1, makes TestSameAsGo fail where it would skip.  The
-// test is the proof that the package gives Go's arm64 results, and a skip
-// passes.  So CI's arm64 step that runs it sets this, and a change to the
-// runner or the Go release that would turn the proof into a skip fails
-// the step instead.
+// requireEnv, set to 1, makes TestSameAsGo and TestSameRoundingsAsGo fail
+// where they would skip.  The tests are the proof that the package gives
+// Go's arm64 results, and a skip passes.  So CI's arm64 step that runs them
+// sets this, and a change to the runner or the Go release that would turn
+// the proof into a skip fails the step instead.
 const requireEnv = "DETMATH_SAME_AS_GO"
 
 // TestSameAsGo checks the promise of the package doc: each function gives

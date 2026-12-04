@@ -77,8 +77,8 @@ func loadPackage(t *testing.T) (*token.FileSet, []*ast.File, *types.Info) {
 // TestEveryProductIsRounded fails a float product that is not the operand
 // of a float64 conversion, and a float x *= y.  The compiler may fuse any
 // other product into an add or a subtract, even one in a later statement or
-// in a function the product is inlined into, and a CPU that fuses then
-// gives a different last bit.  Where Go's arm64 build fuses, the package
+// in a function the product is inlined into, and a CPU that fuses can then
+// give a different result.  Where Go's arm64 build fuses, the package
 // calls math.FMA, which has no product for a compiler to fuse.
 func TestEveryProductIsRounded(t *testing.T) {
 	fset, files, info := loadPackage(t)

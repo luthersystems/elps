@@ -159,7 +159,7 @@ func builtinFloor(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 }
 
 // The functions below that round their result call internal/detmath, not
-// Go's math package.  Go's math gives a different last bit on amd64 and on
+// Go's math package.  Go's math gives different results on amd64 and on
 // arm64 for some inputs, and an ELPS program can run on machines that must
 // agree to the bit: substrate's endorsing peers, for one.  detmath gives
 // every CPU the result Go's math gives on arm64.  Sqrt, ceil, floor and abs

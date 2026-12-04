@@ -170,18 +170,21 @@ jobs:
 
       # The proof that internal/detmath gives the results Go's math gives on
       # arm64.  TestSameAsGo compares each function with Go's math over
-      # about 15 million inputs.  Go's math is the reference only on arm64
-      # with Go 1.27.4, the release detmath copies, so the test skips
-      # elsewhere.  `make test` above runs it with the release go.mod names.
-      # This step names the copied release itself, so a toolchain bump in
-      # go.mod cannot turn the proof into a skip.  DETMATH_SAME_AS_GO=1 makes
-      # the test fail where it would skip.  scripts/ci-gates-test.sh checks
-      # that this step stays, with the release the test names.
+      # about 15 million inputs.  TestSameRoundingsAsGo compiles both for
+      # arm64 and checks that each function rounds at the same steps, which
+      # covers inputs a sweep misses.  Both need Go 1.27.4, the release
+      # detmath copies, and TestSameAsGo needs arm64 too, so they skip
+      # elsewhere.  `make test` above runs them with the release go.mod
+      # names.  This step names the copied release itself, so a toolchain
+      # bump in go.mod cannot turn the proof into a skip.
+      # DETMATH_SAME_AS_GO=1 makes the tests fail where they would skip.
+      # scripts/ci-gates-test.sh checks that this step stays, with the
+      # release the tests name.
       - name: Deterministic math matches Go 1.27.4 (arm64)
         env:
           GOTOOLCHAIN: go1.27.4
           DETMATH_SAME_AS_GO: "1"
-        run: go test -count=1 -v -run '^TestSameAsGo$' ./internal/detmath/
+        run: go test -count=1 -v -run '^(TestSameAsGo|TestSameRoundingsAsGo)$' ./internal/detmath/
 
       - name: Race detection (full)
         run: make race

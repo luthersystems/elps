@@ -4990,12 +4990,13 @@ else
 	bad "deterministic math golden lost cross-CPU CI coverage (internal/detmath)"
 fi
 
-# TestSameAsGo is the proof that internal/detmath gives the results Go's
-# math gives on arm64, and it can compare only on arm64 with the Go release
-# detmath copies.  Elsewhere it skips, and a skip passes.  So the ARM64 job
-# must keep the step that runs it with GOTOOLCHAIN set to that release, the
-# one gomath_test.go names in copiedGo, and with DETMATH_SAME_AS_GO=1,
-# which makes the test fail where it would skip.  Without the step, a
+# TestSameAsGo and TestSameRoundingsAsGo are the proof that
+# internal/detmath gives the results Go's math gives on arm64.  Both need
+# the Go release detmath copies, and TestSameAsGo needs arm64 too.
+# Elsewhere they skip, and a skip passes.  So the ARM64 job must keep the
+# step that runs them with GOTOOLCHAIN set to that release, the one
+# gomath_test.go names in copiedGo, and with DETMATH_SAME_AS_GO=1, which
+# makes the tests fail where they would skip.  Without the step, a
 # toolchain bump in go.mod would turn the proof into a skip with every
 # check green.
 DETMATH_GO="$(sed -n 's/^const copiedGo = "\(go[0-9][0-9.]*\)"$/\1/p' "${REPO_ROOT}/internal/detmath/gomath_test.go")"
@@ -5003,10 +5004,10 @@ DETMATH_ARM64_STEP="$(sed -n '/- name: Deterministic math matches Go/,/^$/p' <<<
 if [ -n "$DETMATH_GO" ] \
 	&& grep -Fq -e "GOTOOLCHAIN: ${DETMATH_GO}" <<<"$DETMATH_ARM64_STEP" \
 	&& grep -Fq -e 'DETMATH_SAME_AS_GO: "1"' <<<"$DETMATH_ARM64_STEP" \
-	&& grep -Fq -e "-run '^TestSameAsGo\$' ./internal/detmath/" <<<"$DETMATH_ARM64_STEP"; then
-	ok "TestSameAsGo runs on ARM64 with ${DETMATH_GO}, the Go release internal/detmath copies"
+	&& grep -Fq -e "-run '^(TestSameAsGo|TestSameRoundingsAsGo)\$' ./internal/detmath/" <<<"$DETMATH_ARM64_STEP"; then
+	ok "TestSameAsGo and TestSameRoundingsAsGo run on ARM64 with ${DETMATH_GO}, the Go release internal/detmath copies"
 else
-	bad "the ARM64 job lost the TestSameAsGo step, or its GOTOOLCHAIN is not copiedGo (${DETMATH_GO:-not found}) of internal/detmath/gomath_test.go"
+	bad "the ARM64 job lost the TestSameAsGo and TestSameRoundingsAsGo step, or its GOTOOLCHAIN is not copiedGo (${DETMATH_GO:-not found}) of internal/detmath/gomath_test.go"
 fi
 
 echo

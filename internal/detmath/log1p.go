@@ -136,7 +136,12 @@ func Log1p(x float64) float64 {
 			if absx < Tiny { // |x| < 2**-54
 				return x
 			}
-			return x - float64(float64(x*x)*0.5)
+			// Go writes x - x*x*0.5.  Go's arm64 build rounds x*x and fuses
+			// the product by 0.5 into the subtract.  That product is exact
+			// here, so fusing it changes no result.  The code fuses it
+			// anyway, to round at the same steps as the build, which
+			// TestSameRoundingsAsGo checks.
+			return math.FMA(-float64(x*x), 0.5, x)
 		}
 		if x > Sqrt2HalfM1 { // Sqrt(2)/2-1 < x
 			// (Sqrt(2)/2-1) < x < (Sqrt(2)-1)

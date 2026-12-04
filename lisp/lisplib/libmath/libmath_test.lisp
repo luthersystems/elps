@@ -4,8 +4,8 @@
 
 ; The math functions and pow give one result on every CPU, the one Go's
 ; math package gives on arm64 (internal/detmath).  CI runs these on arm64
-; and on amd64; Go's math package gave each of them a different result on
-; amd64 than on arm64.
+; and on amd64.  For each ln and exp case below, Go's math package gave a
+; different result on amd64 than on arm64.
 
 (test "ln gives one result on every CPU"
   ; Go's math.Log gave 8.001552661236913 on amd64.
