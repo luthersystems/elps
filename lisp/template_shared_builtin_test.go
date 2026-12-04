@@ -129,6 +129,43 @@ func TestTemplateSharedBuiltinNames(t *testing.T) {
 	}
 }
 
+// A VM can hold its own Copy of a shared builtin's header, over the same
+// function data but with cells of its own.  A template published from that
+// VM copies that header per VM, so it gives every header of that function
+// data a copy per VM again: the headers keep one funData in each new VM, and
+// both show the name the source VM last gave it.
+func TestTemplateSharedBuiltinCopyRepublished(t *testing.T) {
+	source := sharedBuiltinSource(t)
+	policy := lisp.TemplateWithBuiltinPolicy(func(*lisp.LVal) bool { return true })
+	tmpl, err := lisp.NewTemplate(source, policy)
+	require.NoError(t, err)
+	vm1, err := tmpl.NewVM()
+	require.NoError(t, err)
+	evalOK(t, vm1, `(in-package 'regpkg)
+(set 'renamed reg-fn)
+(in-package 'user)`)
+	fn := symbolIn(t, vm1, "regpkg", "reg-fn")
+	cp := fn.Copy()
+	require.Equal(t, fn.Native, cp.Native, "Copy no longer shares the function data; this test no longer builds its case")
+	require.NoError(t, lisp.GoError(vm1.Runtime.Registry.Package("user").Put(lisp.Symbol("cp"), cp)))
+
+	again, err := lisp.NewTemplate(vm1, policy)
+	require.NoError(t, err)
+	for _, opts := range [][]lisp.VMOption{nil, {lisp.VMWithPrewarm()}} {
+		vm, err := again.NewVM(opts...)
+		require.NoError(t, err)
+		fn4 := symbolIn(t, vm, "regpkg", "reg-fn")
+		cp4 := symbolIn(t, vm, "user", "cp")
+		assert.Equal(t, "renamed", vm.GetFunName(fn4))
+		assert.Equal(t, "renamed", vm.GetFunName(cp4))
+		assert.Equal(t, fn4.Native, cp4.Native, "the two headers came apart from their one function data")
+		evalOK(t, vm, `(in-package 'regpkg)
+(set 'again reg-fn)
+(in-package 'user)`)
+		assert.Equal(t, "again", vm.GetFunName(cp4), "a rename through one header did not name the other")
+	}
+}
+
 // VMs on different goroutines rename one shared builtin at once.  Each sees
 // its own name, and the race detector sees no write to the shared value.
 func TestTemplateSharedBuiltinConcurrentNames(t *testing.T) {

@@ -213,7 +213,8 @@ type funData struct {
 	// shares with every VM it mints (templateSharesBuiltin), and is set
 	// before the template is published.  Many VMs read such a funData at
 	// once, so no VM may write it: a binding that would write name records
-	// the name in its own Runtime.funNames instead (setFunName), and
+	// the name in the defining package's sharedFunNames instead
+	// (Package.setFunName), and
 	// pkgFunName reads it from there first (luthersystems/elps#1039).
 	shared bool
 

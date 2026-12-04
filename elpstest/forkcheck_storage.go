@@ -90,18 +90,27 @@ func oracleOwnedIDs(v *lisp.LVal) []nativePayloadIdentity {
 	if v.Type == lisp.LSortMap {
 		ids = append(ids, oracleMapBackingIDs(v.Map())...)
 	}
-	if !readonlyOracleCells(v) {
-		full := v.Cells[:cap(v.Cells)]
-		for i := range full {
-			ids = append(ids, oraclePointerID(&full[i]))
-		}
-	}
+	ids = append(ids, oracleCellIDs(v)...)
 	if v.Type == lisp.LBytes {
 		data := v.Bytes()
 		full := data[:cap(data)]
 		for i := range full {
 			ids = append(ids, oraclePointerID(&full[i]))
 		}
+	}
+	return ids
+}
+
+// oracleCellIDs returns the identities of v's cell storage, up to its
+// capacity, when a VM could write it.
+func oracleCellIDs(v *lisp.LVal) []nativePayloadIdentity {
+	if readonlyOracleCells(v) {
+		return nil
+	}
+	full := v.Cells[:cap(v.Cells)]
+	ids := make([]nativePayloadIdentity, len(full))
+	for i := range full {
+		ids[i] = oraclePointerID(&full[i])
 	}
 	return ids
 }
@@ -251,17 +260,20 @@ func newOracleCensus(env *lisp.LEnv) oracleCensus {
 			// exported MapData wrapper wholesale after this observation.
 			retained = append(retained, *v.Map())
 		}
-		// A builtin a template shares with every VM owns nothing a VM can
-		// write: its header and function data are published once and never
-		// written after, and its cells are sealed program storage.  It is
-		// one object in every fork by design (luthersystems/elps#1039), so
-		// the census, which finds storage two VMs share, leaves it out.  The
-		// alias signature still numbers it, so the forks' alias structure is
-		// compared exactly as before.
+		// A builtin a template shares with every VM has a header and
+		// function data that are published once and never written after: it
+		// is one object in every fork by design (luthersystems/elps#1039),
+		// so the census, which finds storage two VMs share, leaves those
+		// out.  It still records the cells when a VM could write them, which
+		// a template-shared header's never are but a VM's own Copy of the
+		// builtin's header, over the same function data, may be.  The alias
+		// signature still numbers every header, so the forks' alias
+		// structure is compared exactly as before.
+		ownedIDs := oracleOwnedIDs
 		if funraw.TemplateShared(v) {
-			return
+			ownedIDs = oracleCellIDs
 		}
-		for _, id := range oracleOwnedIDs(v) {
+		for _, id := range ownedIDs(v) {
 			record(id, path)
 			owned[id] = true
 		}

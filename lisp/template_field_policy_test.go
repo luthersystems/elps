@@ -61,7 +61,7 @@ func TestTemplatePlanFieldPolicy(t *testing.T) {
 			"slotDocs":           "reset: a frozen VM's per-VM overlay on base symbol docs; a source package's overlay is folded into the base by symbolDocTable at publication (TestFrozenPackageNewBindingDoesNotThaw)",
 			"seal":               "shared-immutable: the package seal and its host policy, set once by Seal or InitializeUserEnv and never written after (TestPackageSealTemplateAndAdmission)",
 			"lazy":               "remapped: embedded per-VM link to this VM's lazy instance, built by NewVM and never published; cleared once every binding is materialized (TestTemplateLazyRetention)",
-			"sharedFunNames":     "reset: a VM starts with none; a source package's names are folded into the shared copy's funData.name by sharedBuiltin at publication (TestTemplateSharedBuiltinNames)",
+			"sharedFunNames":     "reset: a VM starts with none; a source package's names are folded into the shared copy's funData.name by sharedBuiltins at publication (publishedName) (TestTemplateSharedBuiltinNames)",
 			"unfrozenBase":       "scalar: a lazy plan's base for a package not named frozen; Frozen reports false",
 		}},
 		{reflect.TypeFor[PackageRegistry](), map[string]string{

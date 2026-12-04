@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 
 	"github.com/luthersystems/elps/internal/packagetable"
 	"github.com/luthersystems/elps/parser/lexer"
@@ -1098,4 +1099,15 @@ func (pkg *Package) setFunName(v *LVal, name string) {
 		pkg.sharedFunNames = make(map[*funData]string, 1)
 	}
 	pkg.sharedFunNames[fd] = name
+	sharedFunRenamed.Store(true)
 }
+
+// sharedFunRenamed is set, for the life of the process, the first time any
+// VM renames a builtin that a template shares (setFunName).  pkgFunName runs
+// on every function call, to name the stack frame, and until then it can
+// read a shared builtin's name from its funData with no lookup in the
+// package's sharedFunNames, which would cost a hash of the package name on
+// every call.  Such a rename takes rebinding a kernel builtin in its own
+// package, which programs almost never do; a process where one happens pays
+// that lookup on calls of shared builtins from then on.
+var sharedFunRenamed atomic.Bool
