@@ -58,13 +58,28 @@ func TestFunNamesByFID(t *testing.T) {
 			if rebound, _ := pkg.FunNamesByFID(); rebound[fid] != "zfn" {
 				t.Fatalf("after rebinding: %v", rebound)
 			}
-			// A new, smaller alias is seen too (thaws a frozen package; the
-			// thawed table keeps unbuilt bindings pending).
+			// A new, smaller alias is seen too.  It goes to the VM's
+			// overlay and keeps the base (slotNew).
 			pkg.Put(Symbol("aaa"), pkg.Get(Symbol("zfn")))
+			if pkg.base == nil {
+				t.Fatal("a new binding thawed the package")
+			}
+			before = lazyInstanceOf(vm).count
+			if got, _ = pkg.FunNamesByFID(); got[fid] != "aaa" {
+				t.Fatalf("overlay alias: %v", got)
+			}
+			if n := pkg.NumBindings(); n != 205 {
+				t.Fatalf("NumBindings with the overlay %d", n)
+			}
+			if after := lazyInstanceOf(vm).count; after != before {
+				t.Fatalf("FunNamesByFID materialized %d values with the overlay", after-before)
+			}
+			// A thaw carries the overlay into the private table, which
+			// keeps unbuilt bindings pending.
+			pkg.ensureWritable()
 			if pkg.base != nil || pkg.lazy.inst == nil {
 				t.Fatal("expected a thawed package with pending bindings")
 			}
-			before = lazyInstanceOf(vm).count
 			got, _ = pkg.FunNamesByFID()
 			if after := lazyInstanceOf(vm).count; after != before {
 				t.Fatalf("FunNamesByFID materialized %d values after the thaw", after-before)

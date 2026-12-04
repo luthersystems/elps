@@ -28,14 +28,16 @@ var frozenPackageAnalyzer = &analysis.Analyzer{
 // Each exemption names a function, including its receiver where applicable.
 // There are no comment suppressions: a new writer requires an audit here.
 var packageWriteFunctions = map[string]string{
-	"Package.putName":                    "passes ensureWritable (which thaws a frozen package) before binding and function-name bookkeeping",
-	"Package.setSymbolDoc":               "passes ensureWritable (which thaws a frozen package) before allocating or writing documentation",
+	"Package.putName":                    "sends a frozen package's binding to putSlot or putNew, which keep the base; otherwise passes ensureWritable before binding and function-name bookkeeping",
+	"Package.setSymbolDoc":               "writes this VM's own slotDocs overlay of a frozen package; an unfrozen package's own table otherwise; shared tables are never written",
 	"Package.Export":                     "passes ensureWritable (which thaws a frozen package) before appending exports",
 	"Package.Exports":                    "passes ensureWritable (which thaws a frozen package) before merging and sorting exports",
 	"Package.exportSorted":               "passes ensureWritable (which thaws a frozen package) before inserting a sorted export",
 	"Package.exportAll":                  "passes ensureWritable (which thaws a frozen package) before merging new names into the sorted exports",
 	"Package.putSlot":                    "calls ensureBaseValues before rebinding an existing frozen name in this VM's own slot and slotFunNames overlay; shared descriptors and tables are never written",
-	"Package.setSlotFIDNames":            "writes this VM's own slotFidNames overlay of a frozen package (called from putSlot); shared tables are never written",
+	"Package.setSlotFIDNames":            "writes this VM's own slotFidNames overlay of a frozen package (called from slotFunWrite); shared tables are never written",
+	"Package.putNew":                     "binds a name the shared index lacks in this VM's own slotNew overlay of a frozen package; shared descriptors and tables are never written",
+	"Package.slotFunWrite":               "writes this VM's own slotFunNames and slotFidNames overlays of a frozen package (called from putSlot and putNew); shared tables are never written",
 	"Package.ensureBaseValues":           "allocates private slot storage and copies shared references from immutable descriptors on the first fill or write; never lends or writes the descriptor backing",
 	"Package.thaw":                       "the only builder of private tables from a frozen base; reached only through ensureWritable",
 	"NewPackage":                         "constructs an unpublished unfrozen package",
@@ -119,7 +121,7 @@ func protectedPackageField(pass *analysis.Pass, sel *ast.SelectorExpr) bool {
 				return true
 			}
 			switch field.Name() {
-			case "symbols", "funNames", "symbolDocs", "externals", "base", "baseValues", "slotFunNames", "slotFidNames":
+			case "symbols", "funNames", "symbolDocs", "externals", "base", "baseValues", "slotFunNames", "slotFidNames", "slotNew", "slotDocs":
 				return true
 			}
 		}
@@ -246,7 +248,7 @@ func checkPackageWrites(pass *analysis.Pass, node ast.Node) {
 					continue
 				}
 				key, _ := kv.Key.(*ast.Ident)
-				if key != nil && (kind == "packageBase" || key.Name == "symbols" || key.Name == "funNames" || key.Name == "symbolDocs" || key.Name == "externals" || key.Name == "base" || key.Name == "baseValues" || key.Name == "slotFunNames" || key.Name == "slotFidNames") {
+				if key != nil && (kind == "packageBase" || key.Name == "symbols" || key.Name == "funNames" || key.Name == "symbolDocs" || key.Name == "externals" || key.Name == "base" || key.Name == "baseValues" || key.Name == "slotFunNames" || key.Name == "slotFidNames" || key.Name == "slotNew" || key.Name == "slotDocs") {
 					pass.Reportf(key.Pos(), "package table write outside the write gate; use a package constructor")
 				}
 			}

@@ -50,8 +50,10 @@ func frozenFixture(t *testing.T) (*Template, *LVal) {
 }
 
 // TestTemplateFrozenPackageThawMutators drives every Package mutator, with
-// and without arguments, at a frozen package: each thaws a private copy for
-// its VM and succeeds, and the published base is unchanged afterwards.
+// and without arguments, at a frozen package.  Each succeeds and the
+// published base is unchanged afterwards.  A binding or doc mutator (the
+// keepsBase table) writes this VM's overlays and keeps the base; a mutator
+// that changes a shared table, such as an export, thaws a private copy.
 func TestTemplateFrozenPackageThawMutators(t *testing.T) {
 	tmpl, fn := frozenFixture(t)
 	if _, err := NewTemplate(templateOwnershipEnv(), TemplateWithFrozenPackages("missing")); err == nil || !strings.Contains(err.Error(), `frozen package "missing" is not registered`) {
@@ -70,6 +72,13 @@ func TestTemplateFrozenPackageThawMutators(t *testing.T) {
 		if p.base != nil {
 			before[p.name] = clonePackageBase(p.base)
 		}
+	}
+	// Bindings and docs go to the VM's overlays and keep the base; export
+	// writes change a shared table and thaw.  Either way the result must
+	// be isolated and keep naming and docs.
+	keepsBase := map[string]bool{
+		"Put new fn": true, "Put new": true, "PutGlobal": true, "setSymbolDoc": true,
+		"setSymbolDoc empty": true, "putName": true, "UsePackage": true,
 	}
 	mutators := map[string]func(vm *LEnv, p *Package){
 		"Put new fn":         func(vm *LEnv, p *Package) { p.Put(Symbol("newfn"), vm.Lambda(Formals(), []*LVal{Int(2)})) },
@@ -105,7 +114,11 @@ func TestTemplateFrozenPackageThawMutators(t *testing.T) {
 			t.Fatal("fresh VM package does not read the shared base")
 		}
 		mutate(vm, p)
-		if p.Frozen() || p.symbols == nil || p.funNames == nil {
+		if keepsBase[name] {
+			if !p.Frozen() || p.symbols != nil {
+				t.Fatalf("%s: package thawed", name)
+			}
+		} else if p.Frozen() || p.symbols == nil || p.funNames == nil {
 			t.Fatalf("%s: package did not thaw", name)
 		}
 		if f, _ := p.Symbol("fn"); f == fn || p.GetFunName(f.FID()) != "fn" {
@@ -148,7 +161,8 @@ func thawBytes(tmpl *Template, name string, n int) float64 {
 		for range n {
 			vm, _ := tmpl.NewVM()
 			if write {
-				vm.Runtime.Registry.Package(name).Put(Symbol("x"), Int(1))
+				// An export changes a shared table, so it thaws.
+				vm.Runtime.Registry.Package(name).Export("x")
 			}
 		}
 		runtime.ReadMemStats(&after)
@@ -168,5 +182,33 @@ func TestTemplateFrozenPackageThawCostIsPerPackage(t *testing.T) {
 	}
 	if big < 10*small || big < 8192 {
 		t.Fatalf("thaw cost is not per package: small=%.0f big=%.0f bytes", small, big)
+	}
+}
+
+// A new binding in a frozen package costs the same small amount however big
+// the package is, because it goes to the VM's overlay instead of thawing a
+// copy (Package.slotNew).  Before the overlay a 500-symbol package copied all
+// 500 bindings for one new name, and a program that ran a nested defun on
+// each request paid that on each request.
+func TestTemplateFrozenPackageNewBindingCostIsFlat(t *testing.T) {
+	tmpl, _ := frozenFixture(t)
+	measure := func(name string, write bool) float64 {
+		const n = 200
+		var before, after runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&before)
+		for range n {
+			vm, _ := tmpl.NewVM()
+			if write {
+				vm.Runtime.Registry.Package(name).Put(Symbol("x"), Int(1))
+			}
+		}
+		runtime.ReadMemStats(&after)
+		return float64(after.TotalAlloc-before.TotalAlloc) / n
+	}
+	small := measure("frozen", true) - measure("frozen", false)
+	big := measure("big", true) - measure("big", false)
+	if big > 1024 || big > 2*small+256 {
+		t.Fatalf("a new binding cost %.0f bytes in a 500-symbol package and %.0f in a 3-symbol one", big, small)
 	}
 }

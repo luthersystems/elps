@@ -52,10 +52,10 @@ type templateConfig struct {
 
 // TemplateWithThawHook installs fn to observe copy-on-write thaws. fn is
 // called with the package name each time a VM minted by the template copies
-// a package's shared tables into itself: the first write to a frozen package
-// that is not a rebinding of an existing name (a new name, export,
-// use-package, docstring), or the first such write to a package a lazy plan
-// had not yet given private tables. It runs at most once per package per VM,
+// a package's shared tables into itself: the first export to a frozen
+// package, or the first such write to a package a lazy plan had not yet
+// given private tables.  A binding (of a bound name or a new one) and a
+// symbol docstring do not thaw: they go to the VM's own overlays. It runs at most once per package per VM,
 // synchronously on the VM's goroutine, before the write is applied; fn must
 // be safe to call from every VM concurrently and must not evaluate in the
 // VM. Unset, the thaw path costs one nil check.
@@ -110,10 +110,14 @@ func TemplateWithNativePolicy(approve func(any) bool) TemplateOption {
 // bindings. Rebinding a name the package already binds -- set, set! or defun
 // of an existing global, including to a new function or closure -- writes
 // only that VM's value for it and does not thaw; the function-name entry such
-// a write records is kept per VM too. Any other write in a VM -- a new name,
-// export, use-package into it, a docstring, or another Go Package mutator --
-// copies that one package's tables into the VM and then applies the write
-// exactly as it would in an unfrozen package. Other packages, other VMs and the template
+// a write records is kept per VM too. A binding of a new name -- a nested
+// defun, a set of a global the load never bound, a use-package import -- and
+// a symbol docstring do not thaw either: they go to small per-VM overlays
+// that reads consult after the shared tables, so a program that binds new
+// names at request time does not copy its package on each request. An
+// export, which changes the shared export list, copies that one package's
+// tables (and the overlays) into the VM and then applies the write exactly
+// as it would in an unfrozen package. Other packages, other VMs and the template
 // are unaffected, so every program behaves as it does without the option.
 // Values bound in a frozen package remain per-VM copies with the usual
 // template semantics, and mutating a value never thaws its package. Reads,

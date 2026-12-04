@@ -269,10 +269,18 @@ func TestFrozenPackageSlotWriteDoesNotThaw(t *testing.T) {
 	if !b.Runtime.Registry.Package("frozen-lib").Frozen() {
 		t.Fatal("other VM thawed")
 	}
-	// A new name thaws.
+	// A new name goes to the VM's overlay and does not thaw either; an
+	// export, which changes a shared table, does.
 	frozenEval(t, b, `(set 'frozen-lib:fresh 1)`)
+	if !b.Runtime.Registry.Package("frozen-lib").Frozen() {
+		t.Fatal("new name thawed the package")
+	}
+	frozenEval(t, b, `(in-package 'frozen-lib) (export 'fresh) (in-package 'user)`)
 	if b.Runtime.Registry.Package("frozen-lib").Frozen() {
-		t.Fatal("new name did not thaw")
+		t.Fatal("export did not thaw")
+	}
+	if got := frozenEval(t, b, `frozen-lib:fresh`); got != "1" {
+		t.Fatalf("thaw lost the overlay binding: %s", got)
 	}
 }
 

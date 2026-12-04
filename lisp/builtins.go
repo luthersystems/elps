@@ -925,7 +925,8 @@ func builtinSet(env *LEnv, v *LVal) *LVal {
 		return lerr
 	}
 	// The doc belongs to the package the binding went to, under the
-	// unqualified name.  A frozen target thaws on write.
+	// unqualified name.  A frozen target keeps its base: the doc goes to
+	// this VM's slotDocs overlay (Package.setSymbolDoc).
 	if len(v.Cells) > 2 {
 		pkg, name := env.Runtime.Package, v.Cells[0].Str
 		if ns, local, qualified := strings.Cut(name, ":"); qualified {

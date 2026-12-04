@@ -53,10 +53,11 @@ give only reads, iteration and copies, so no code can change them by mistake.
 
 Each VM owns only its value slots (`baseValues`), one slot per name.
 
-All writes pass one gate, `Package.ensureWritable`. The first write that
-needs a table change (a new name, a doc, an export, a `use-package`) calls
-`Package.thaw`. `thaw` gives that VM a private copy of that one package. The
-other VMs and the template do not see the change.
+All writes that change a shared table pass one gate,
+`Package.ensureWritable`. The first such write (an export) calls
+`Package.thaw`. `thaw` gives that VM a private copy
+of that one package. The other VMs and the template do not see the change.
+Bindings and symbol docs never thaw: Layer 2 keeps them in per-VM overlays.
 
 A thaw is correct but costs a copy, so a host may want to see it happen.
 `TemplateWithThawHook(func(pkg string))` installs a callback that `thaw`
@@ -77,8 +78,16 @@ When the new value is a function, its name goes into the VM's
 `slotFunNames` overlay. `GetFunName` reads the overlay before the shared
 table, and `thaw` merges the overlay into the private copy.
 
-With slot writes, freezing every package, including the program's own, is
-cheap. Substrate freezes all packages.
+A binding of a NEW name (a nested `defun`, a `set` of a global the load never
+bound, a `use-package` import) goes to the VM's `slotNew` overlay, and a
+symbol doc to `slotDocs`. A read checks the shared index first and the
+overlay on a miss; `thaw` merges both overlays into the private copy. These
+writes used to thaw. A program whose request code ran a nested `defun` then
+copied its whole package on every request, which was 10% of the CPU of a
+write request in a production program. The overlay costs one map entry.
+
+With slot writes and the overlays, freezing every package, including the
+program's own, is cheap. Substrate freezes all packages.
 
 ### Layer 3: lazy instantiation
 
@@ -150,7 +159,7 @@ slot without hashing the name.
 |---|---|
 | One cache per VM, in `Runtime` | Parsed code is shared by every VM and by templates that reuse a parse. A field in the symbol node would be a write to shared memory from many goroutines. A VM is single-goroutine, so its cache needs no lock. |
 | A hit needs the same node and the same base | A base never changes after publication, and a sealed node never changes. |
-| An entry holds a slot, not a value | A rebind of a bound name (`set`, `set!`, `defun`) writes the VM's slot and keeps the base, and each hit reads the slot. A new name thaws the package, and a thawed package has no base, so it skips the cache. |
+| An entry holds a slot, not a value | A rebind of a bound name (`set`, `set!`, `defun`) writes the VM's slot and keeps the base, and each hit reads the slot. A new name goes to the VM's overlay, not the index, so it has no entry: a miss reads the overlay. A thawed package has no base, so it skips the cache. |
 | Only sealed nodes | A sealed node's name cannot change. Nodes that macros build per call would only push out useful entries. |
 | Made after 64 lookups, 32 entries, doubles up to 1024 | A VM that serves a short transaction does not pay for a table. A hot loop gets a table large enough for its call sites. |
 
