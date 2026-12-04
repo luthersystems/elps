@@ -61,6 +61,8 @@ var specialOpAllowlist = map[string]string{
 	"lint/analyzers.go:scanMacroTemplates":                      "reads walker events to find templates and enclosing handlers",
 	"lint/analyzers.go:var AnalyzerBuiltinArity":                "reads quasiquote walker events to preserve the syntactic lint policy",
 	"lint/analyzers.go:var AnalyzerCondMissingElse":             "checks cond clause exhaustiveness",
+	"lint/nested_defun.go:nestedDefiner":                        "maps walker definition events to the definitions that bind a package global",
+	"lint/nested_defun.go:walkNestedDefuns":                     "reports a qualified lisp:defun, which the source walk gives no definition event, and treats benchmark bodies, which the runner calls many times, as function frames",
 	"lint/macro_expansion.go:definedFunctionNames":              "collects the names defun, defmacro and set define, not expression traversal",
 	"lint/macro_expansion.go:macroResultWalker.findMacros":      "finds defmacro forms, skipping quote and quasiquote data",
 	"lint/macro_expansion.go:macroResultWalker.result":          "follows a macro's result value through tail forms and list/cons calls, not expression traversal",
