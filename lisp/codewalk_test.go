@@ -238,7 +238,9 @@ func TestCodeWalkerSourceAnalysis(t *testing.T) {
 		{`(flet ((f (x) (f x))) (f 1))`, []string{"enter:flet", "bind:f", "outer-function", "bind:x", "ref:f", "ref:x", "end:", "leave:flet", "ref:f", "end:", "leave:flet", "end:flet"}},
 		{`(quasiquote [known (unquote missing extra) '(unquote held)])`, []string{"template:known", "ref:missing", "ref:extra", "template:unquote", "template:held", "end:quasiquote"}},
 		{`(macrolet ((m (x) omitted)) (m unknown))`, []string{"enter:macrolet", "bind:m", "ref:m", "ref:unknown", "end:", "leave:macrolet", "end:macrolet"}},
-		{`(cond (true yes) [no ignored] malformed (else final))`, []string{"ref:yes", "ref:final", "end:cond"}},
+		// A bracketed clause is a clause, as opCond reads it (#1037); a
+		// malformed clause is still skipped.
+		{`(cond (true yes) [test body] malformed (else final))`, []string{"ref:yes", "ref:test", "ref:body", "ref:final", "end:cond"}},
 		{`(test-let "t" ((x 1)) x)`, []string{"enter:test-let", "outer", "inner", "bind:x", "ref:x", "leave:test-let", "end:test-let"}},
 	}
 	for _, tt := range tests {

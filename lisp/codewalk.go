@@ -917,11 +917,14 @@ func (w *CodeWalker) special(v *LVal, op string, kind formKind, depth int) *LVal
 	case kindCond:
 		for i := 1; i < len(cells); i++ {
 			clause := cells[i]
-			if w.sourceAnalysis && (clause.Type != LSExpr || clause.quoted || len(clause.Cells) == 0) {
+			if w.sourceAnalysis && (clause.Type != LSExpr || len(clause.Cells) == 0) {
 				continue
 			}
 			// A clause is structure even when written [test body...],
-			// which reads as a quoted list: opCond reads its cells.
+			// which reads as a quoted list: opCond reads its cells.  Source
+			// analysis walks it too; it once skipped a quoted clause, so
+			// every analyzer and the LSP missed the code in the usual way
+			// to write a cond (#1037).
 			if clause.Type != LSExpr || len(clause.Cells) == 0 {
 				b.set(i, w.form(clause, d))
 				continue
