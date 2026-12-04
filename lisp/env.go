@@ -636,8 +636,16 @@ func (env *LEnv) getSimple(k *LVal) *LVal {
 	}
 }
 
+// packageGet looks k up in the current package.  A sealed symbol in a package
+// with a template base goes through the VM's slot cache (symslot.go), which
+// returns what Package.get returns without hashing the name again.
 func (env *LEnv) packageGet(k *LVal) *LVal {
-	lerr := env.Runtime.Package.Get(k)
+	var lerr *LVal
+	if pkg := env.Runtime.Package; pkg.base != nil && k.sealed {
+		lerr = env.Runtime.packageSlotGet(pkg, k)
+	} else {
+		lerr = pkg.get(k)
+	}
 	if lerr.IsError() {
 		if err := env.ErrorAssociate(lerr); err != nil {
 			return err

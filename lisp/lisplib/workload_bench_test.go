@@ -249,4 +249,42 @@ func BenchmarkWorkload(b *testing.B) {
 			b.Fatalf("sealed AST verification failed after benchmark: %v", err)
 		}
 	})
+	// template-calls runs the recursion workload from a template package in
+	// one long-lived VM.  Its functions read globals of a package that keeps
+	// its template base, which is the lookup the slot cache serves
+	// (luthersystems/elps#1030).  The template row above measures forking
+	// and first reads instead.
+	b.Run("template-calls", func(b *testing.B) {
+		env := newTemplateTestEnv(b)
+		env.Runtime.Stderr = &bytes.Buffer{}
+		setup := "(in-package 'app)\n(export 'rec-work)\n" + wlRecursionProgram + "\n(in-package 'user)\n"
+		if rc := env.LoadString("app.lisp", setup); rc.Type == lisp.LError {
+			b.Fatal(rc)
+		}
+		tmpl, err := lisp.NewTemplate(env, lisp.TemplateWithBuiltinPolicy(func(v *lisp.LVal) bool {
+			return v.Builtin() != nil
+		}))
+		if err != nil {
+			b.Fatal(err)
+		}
+		vm, err := tmpl.NewVM()
+		if err != nil {
+			b.Fatal(err)
+		}
+		form := wlParse(b, vm, "(app:rec-work)")
+		first := vm.Eval(form)
+		if first.Type == lisp.LError {
+			b.Fatal(first)
+		}
+		want := first.String()
+		b.ReportAllocs()
+		for b.Loop() {
+			if v := vm.Eval(form); v.Type == lisp.LError || v.String() != want {
+				b.Fatalf("unexpected %v want %v", v, want)
+			}
+		}
+		if err := lisp.VerifySealedASTs(); err != nil {
+			b.Fatalf("sealed AST verification failed after benchmark: %v", err)
+		}
+	})
 }
