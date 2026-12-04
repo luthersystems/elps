@@ -858,6 +858,51 @@ test runner calls a test body as a function, so the runtime refuses an
 `s:defmethod` in it. A test that checks the refusal on purpose suppresses
 the line with `; nolint:record-defmethod-not-toplevel`.
 
+### `nested-defun`
+
+**Flags a `defun`, `defmacro` or `deftype` inside a function body.** (Severity: warning)
+
+A `defun` defines a global of the current package wherever it is written.
+One inside a `defun`, `lambda`, or `flet` or `labels` function rebinds that
+global each time the outer function runs. It reads like a local helper, but
+it is not one: every call shares the binding, a recursive call can replace
+the helper its caller is using, and the name leaks into the package.
+
+It also costs time in a host that shares loaded code between requests. Such
+a host gives a request its own copy of a package the first time the request
+binds a new name in it, so a nested `defun` in request code copied the whole
+package on every request. In one production program that copy was 10% of the
+CPU of a write request.
+
+```lisp
+;; WARNING: neighbors and visit are package globals, rebound on every call
+(defun locate (start)
+  (let* ([state (sorted-map)])
+    (defun neighbors (n) (get n "next"))
+    (defun visit (n) (assoc! state "found" n))
+    (search neighbors visit start)))
+
+;; OK: local functions
+(defun locate (start)
+  (let* ([state (sorted-map)]
+         [neighbors (lambda (n) (get n "next"))]
+         [visit (lambda (n) (assoc! state "found" n))])
+    (search neighbors visit start)))
+```
+
+`flet` and `labels` bind local functions too; use `labels` when the helper
+calls itself. A definition in a top-level `let`, `progn` or `when` runs once,
+at load, and a definition in a `test` body runs once, when the test runs, so
+neither is reported. A definition in a `benchmark` or `benchmark-simple`
+body is reported, because the runner runs that body many times.
+
+The lint does not expand macros. Inside a function body it treats a macro
+call's arguments as code and checks them. It does not report a definition in
+the arguments of a top-level macro call, because it does not know whether the
+macro puts them in a function. A host whose macros define request handlers
+should check those bodies itself. Suppress a nested definition you mean with
+`; nolint:nested-defun` on its line.
+
 ### `schema-type-union`
 
 **Flags a type next to a constraint on the same type in `s:has-key`,
