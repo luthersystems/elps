@@ -2206,7 +2206,7 @@ func TestBracketListIgnored(t *testing.T) {
 
 func TestDefaultAnalyzers(t *testing.T) {
 	analyzers := DefaultAnalyzers()
-	assert.Len(t, analyzers, 46)
+	assert.Len(t, analyzers, 47)
 	names := AnalyzerNames()
 	assert.Equal(t, []string{
 		"builtin-arity",
@@ -2230,6 +2230,7 @@ func TestDefaultAnalyzers(t *testing.T) {
 		"loop-variable-capture",
 		"macro-quoted-head",
 		"match-unreachable",
+		"nested-defun",
 		"package-builtins",
 		"quote-call",
 		"record-captured-set",
@@ -2704,6 +2705,7 @@ func TestSeverity_AnalyzerDefaults(t *testing.T) {
 		"record-plain-set":              SeverityWarning,
 		"record-captured-set":           SeverityWarning,
 		"record-defmethod-not-toplevel": SeverityWarning,
+		"nested-defun":                  SeverityWarning,
 		"schema-type-union":             SeverityWarning,
 		"match-unreachable":             SeverityWarning,
 		"cond-structure":                SeverityError,

@@ -1006,6 +1006,7 @@ func DefaultAnalyzers() []*Analyzer {
 		AnalyzerRecordPlainSet,
 		AnalyzerRecordCapturedSet,
 		AnalyzerRecordDefmethodNotToplevel,
+		AnalyzerNestedDefun,
 		AnalyzerSchemaTypeUnion,
 		AnalyzerMatchUnreachable,
 		AnalyzerUsePackageHidesLisp,
