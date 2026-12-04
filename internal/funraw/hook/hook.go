@@ -20,3 +20,7 @@ var Env any
 // Captures holds a func(*lisp.LVal) *lisp.LVal, with the same initialization
 // contract as Env. The returned explicit builtin state is read-only.
 var Captures any
+
+// TemplateShared holds a func(*lisp.LVal) bool, with the same
+// initialization contract as Env.
+var TemplateShared any

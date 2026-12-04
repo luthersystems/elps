@@ -157,6 +157,14 @@ func admitPackage(p *Package, limit int) *Package {
 	for fid, name := range funNames {
 		adm.funNames[fid] = name
 	}
+	// The same holds for the display names this package recorded for the
+	// shared builtins it defines (funData.shared).
+	if len(p.sharedFunNames) > 0 {
+		adm.sharedFunNames = make(map[*funData]string, len(p.sharedFunNames))
+		for fd, name := range p.sharedFunNames {
+			adm.sharedFunNames[fd] = name
+		}
+	}
 	// The snapshot builds its FID index on its first lookup, from its own
 	// bindings, which hold the same functions.
 	return adm

@@ -30,7 +30,8 @@ func TestTemplatePlanFieldPolicy(t *testing.T) {
 			"env":     "remapped: environment index", "captures": "remapped: values index and immutable code",
 			"loc": "shared-immutable: compiler-owned definition location snapshot (#624)",
 			"fid": "scalar: function identifier", "pkg": "scalar: package name",
-			"name":       "scalar: most recently bound display name memo",
+			"name":       "scalar: most recently bound display name memo; never written in a shared funData, whose later names go to Package.sharedFunNames (TestTemplateSharedBuiltinNames)",
+			"shared":     "scalar: set only on the plan-owned copy of a builtin every VM shares, before publication (luthersystems/elps#1039; TestTemplateSharedBuiltinIdentity)",
 			"freeKeys":   "scalar: free-keyword key-section start, copied with the header (#745; TestFreeKeywordsTemplateParity)",
 			"positional": "scalar: cached positional shape of the formals, copied with the header (luthersystems/elps#944; TestPositionalShapeMatchesScan)",
 			"dropsList":  "scalar: the kernel operator or builtin drops its argument list, copied with the header; a copy that lost it would only allocate a list per call (lisp/calllist.go)",
@@ -60,6 +61,7 @@ func TestTemplatePlanFieldPolicy(t *testing.T) {
 			"slotDocs":           "reset: a frozen VM's per-VM overlay on base symbol docs; a source package's overlay is folded into the base by symbolDocTable at publication (TestFrozenPackageNewBindingDoesNotThaw)",
 			"seal":               "shared-immutable: the package seal and its host policy, set once by Seal or InitializeUserEnv and never written after (TestPackageSealTemplateAndAdmission)",
 			"lazy":               "remapped: embedded per-VM link to this VM's lazy instance, built by NewVM and never published; cleared once every binding is materialized (TestTemplateLazyRetention)",
+			"sharedFunNames":     "reset: a VM starts with none; a source package's names are folded into the shared copy's funData.name by sharedBuiltins at publication (publishedName) (TestTemplateSharedBuiltinNames)",
 			"unfrozenBase":       "scalar: a lazy plan's base for a package not named frozen; Frozen reports false",
 		}},
 		{reflect.TypeFor[PackageRegistry](), map[string]string{
