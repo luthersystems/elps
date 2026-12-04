@@ -131,6 +131,7 @@ func (rt *Runtime) packageSlotGet(pkg *Package, k *LVal) *LVal {
 		// not the shared index (Package.slotNew).  It gets no cache entry:
 		// an entry holds a base slot.
 		if v, ok := pkg.slotNew[k.Str]; ok {
+			checkSymSlot(pkg, k, v)
 			return v
 		}
 		return unboundSymbolError(k)

@@ -50,8 +50,10 @@ func frozenFixture(t *testing.T) (*Template, *LVal) {
 }
 
 // TestTemplateFrozenPackageThawMutators drives every Package mutator, with
-// and without arguments, at a frozen package: each thaws a private copy for
-// its VM and succeeds, and the published base is unchanged afterwards.
+// and without arguments, at a frozen package.  Each succeeds and the
+// published base is unchanged afterwards.  A binding or doc mutator (the
+// keepsBase table) writes this VM's overlays and keeps the base; a mutator
+// that changes a shared table, such as an export, thaws a private copy.
 func TestTemplateFrozenPackageThawMutators(t *testing.T) {
 	tmpl, fn := frozenFixture(t)
 	if _, err := NewTemplate(templateOwnershipEnv(), TemplateWithFrozenPackages("missing")); err == nil || !strings.Contains(err.Error(), `frozen package "missing" is not registered`) {

@@ -226,9 +226,11 @@ type Package struct {
 	// gives every package a base (unfrozenBase then keeps Frozen false) --
 	// and the VM has not written it yet.  The base's tables
 	// are shared by every such VM and never written; symbols, funNames,
-	// symbolDocs and externals are nil.  The first write of any kind thaws
-	// the package (see ensureWritable): it gets private tables and base
-	// becomes nil, for this VM only.
+	// symbolDocs and externals are nil.  A binding of a new name or a doc
+	// goes to this VM's overlays (slotNew, slotDocs) and keeps the base, so
+	// a package with a base may still hold this VM's writes.  A write to a
+	// shared table (an export) thaws the package (see ensureWritable): it
+	// gets private tables and base becomes nil, for this VM only.
 	base *packageBase
 	// seal protects the package's bindings at Lisp mutation boundaries (see
 	// Package.Seal); nil when the package is not sealed.  Go registration
@@ -1003,8 +1005,8 @@ func (pkg *Package) putName(name string, v *LVal) {
 // putSlot rebinds a name a frozen package ALREADY binds by writing only this
 // VM's baseValues slot, without thawing, and reports whether it did.  It
 // reports false, leaving the package untouched, for a name the shared index
-// does not hold; binding a new name changes the shared index, so the caller
-// thaws.  A function value's FID->name entry goes to this VM's slotFunNames
+// does not hold; the caller (putName) then binds it in this VM's slotNew
+// overlay through putNew, which keeps the base too.  A function value's FID->name entry goes to this VM's slotFunNames
 // overlay unless the shared base already records exactly that entry.  The
 // observable effect is the thawed path's: the binding, the function's own
 // name and GetFunName all read as they would after putName on a thawed copy.
