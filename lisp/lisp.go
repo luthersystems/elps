@@ -205,8 +205,17 @@ type funData struct {
 	// documented most-recently-bound semantics hold.  Empty means fall back
 	// to the table.  It exists because every call pushed a frame whose name
 	// nobody reads until a stack is rendered, at the price of two map
-	// lookups per call.
+	// lookups per call.  A shared funData never has it written after
+	// publication: see shared.
 	name string
+
+	// shared is true for the function data of a builtin that a template
+	// shares with every VM it mints (templateSharesBuiltin), and is set
+	// before the template is published.  Many VMs read such a funData at
+	// once, so no VM may write it: a binding that would write name records
+	// the name in its own Runtime.funNames instead (setFunName), and
+	// pkgFunName reads it from there first (luthersystems/elps#1039).
+	shared bool
 
 	// freeKeys is non-zero only for a builtin registered through
 	// FreeKeywords (luthersystems/elps#745): one more than the number of its

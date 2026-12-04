@@ -251,6 +251,11 @@ type memoExemption struct {
 // subject cannot carry the aliasing bug the registry exists to prevent.
 var memoExemptions = []memoExemption{
 	{
+		Subject: "lisp.Package.sharedFunNames",
+		Reason: "a package's display names for the shared builtins it defines (funData.shared), keyed by function " +
+			"identity. It maps a function to a name, holds no copy of an LVal payload, and no walker reads or fills it.",
+	},
+	{
 		Subject: "lisp.conversionFrame.mapping",
 		Reason: "the Go map being built by GoValue (lisp/embed.go), keyed by converted application keys, " +
 			"not source identities. It is output, not a payload memo; repeated source subtrees are " +

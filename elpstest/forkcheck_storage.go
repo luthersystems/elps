@@ -251,6 +251,16 @@ func newOracleCensus(env *lisp.LEnv) oracleCensus {
 			// exported MapData wrapper wholesale after this observation.
 			retained = append(retained, *v.Map())
 		}
+		// A builtin a template shares with every VM owns nothing a VM can
+		// write: its header and function data are published once and never
+		// written after, and its cells are sealed program storage.  It is
+		// one object in every fork by design (luthersystems/elps#1039), so
+		// the census, which finds storage two VMs share, leaves it out.  The
+		// alias signature still numbers it, so the forks' alias structure is
+		// compared exactly as before.
+		if funraw.TemplateShared(v) {
+			return
+		}
 		for _, id := range oracleOwnedIDs(v) {
 			record(id, path)
 			owned[id] = true

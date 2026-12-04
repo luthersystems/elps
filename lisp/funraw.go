@@ -31,4 +31,11 @@ func init() {
 		}
 		return fd.captures.values
 	}
+	funrawhook.TemplateShared = func(v *LVal) bool {
+		if v == nil || v.Type != LFun {
+			return false
+		}
+		fd, _ := v.Native.(*funData)
+		return fd != nil && fd.shared
+	}
 }

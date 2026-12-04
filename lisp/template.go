@@ -240,13 +240,14 @@ func checkTemplateQuiescent(rt *Runtime) error {
 
 type templateInventory struct {
 	config      templateConfig
-	values      map[*LVal]int // positive private index; zero is an admitted shared root
+	values      map[*LVal]int // positive private index; zero is an admitted shared root; negative indexes sharedQueue (templateSharesBuiltin)
 	envs        map[*LEnv]int
 	sealed      map[*LVal]bool
 	maps        map[*MapData]bool
 	byteSeen    map[*[]byte]bool
 	runtime     *Runtime
 	valueQueue  []*LVal
+	sharedQueue []*LVal // builtins every VM shares, in admission order (templateSharesBuiltin)
 	builtins    []*LVal // the current registered builtins, in registration order
 	vmValues    *LVal   // the runtime's map of VM values; nil when it has none
 	envQueue    []*LEnv
@@ -682,6 +683,9 @@ func (s *templateInventory) valNode(v *LVal) error {
 	}
 	if isSingleton(v) {
 		s.values[v] = 0
+	} else if templateSharesBuiltin(v) {
+		s.sharedQueue = append(s.sharedQueue, v)
+		s.values[v] = -len(s.sharedQueue)
 	} else {
 		s.values[v] = len(s.valueQueue) + 1
 		s.valueQueue = append(s.valueQueue, v)
