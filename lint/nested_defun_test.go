@@ -19,6 +19,11 @@ func TestNestedDefun_Positive(t *testing.T) {
 		{"deftype in defun", "(defun f ()\n  (deftype t1 () 1))", "deftype t1 inside defun", 2},
 		{"defun in lambda", "(set 'f (lambda ()\n  (defun g () 1)))", "defun g inside lambda", 2},
 		{"defun in labels function", "(labels ([h () (defun g () 1)]) (h))", "defun g inside", 1},
+		{"defun in macro call in defun", "(defun f ()\n  (my-macro (defun g () 1)))", "defun g inside defun", 2},
+		{"qualified lisp:defun in defun", "(defun f ()\n  (lisp:defun g () 1))", "defun g inside defun", 2},
+		{"defun in unquote hole", "(defun f ()\n  (quasiquote (a (unquote (defun g () 1)))))", "defun g inside defun", 2},
+		{"defun in benchmark-simple", "(benchmark-simple \"b\"\n  (defun g () 1))", "defun g inside benchmark-simple", 2},
+		{"defun in benchmark", "(benchmark \"b\" (n)\n  (defun g () 1))", "defun g inside benchmark", 2},
 		{"defun in nested defun", "(defun a ()\n  (defun b ()\n    (defun c () 1)))", "defun c inside defun", 3},
 	}
 	for _, c := range cases {
@@ -45,6 +50,10 @@ func TestNestedDefun_Negative(t *testing.T) {
 		"(defun f () '(defun g () 1))",
 		"(defmacro m () (quasiquote (defun g () 1)))",
 		"(test \"t\" (defun helper () 1) (assert= 1 (helper)))",
+		// A top-level macro call: the lint does not know where the macro
+		// puts its arguments.
+		"(defendpoint \"x\" () (defun g () 1))",
+		"(lisp:defun f () 1)",
 	} {
 		t.Run(src, func(t *testing.T) {
 			assertNoDiags(t, lintCheck(t, AnalyzerNestedDefun, src))

@@ -893,9 +893,15 @@ CPU of a write request.
 `flet` and `labels` bind local functions too; use `labels` when the helper
 calls itself. A definition in a top-level `let`, `progn` or `when` runs once,
 at load, and a definition in a `test` body runs once, when the test runs, so
-neither is reported. A definition in the arguments of a macro call is not
-reported, because the lint does not know when the macro runs them. Suppress
-a nested definition you mean with `; nolint:nested-defun` on its line.
+neither is reported. A definition in a `benchmark` or `benchmark-simple`
+body is reported, because the runner runs that body many times.
+
+The lint does not expand macros. Inside a function body it treats a macro
+call's arguments as code and checks them. It does not report a definition in
+the arguments of a top-level macro call, because it does not know whether the
+macro puts them in a function. A host whose macros define request handlers
+should check those bodies itself. Suppress a nested definition you mean with
+`; nolint:nested-defun` on its line.
 
 ### `schema-type-union`
 

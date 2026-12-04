@@ -3,6 +3,8 @@
 package lint
 
 import (
+	"strings"
+
 	"github.com/luthersystems/elps/astutil"
 	"github.com/luthersystems/elps/internal/codewalk"
 	"github.com/luthersystems/elps/lisp"
@@ -25,13 +27,15 @@ var AnalyzerNestedDefun = &Analyzer{
 	Severity: SeverityWarning,
 	Doc: "Report a defun, defmacro or deftype inside a function body.\n\n" +
 		"A defun defines a package global wherever it is written, so one inside a " +
-		"defun, lambda, or flet or labels function rebinds the global each time the " +
-		"outer function runs. The helper is not local: every call shares it and the " +
-		"name leaks into the package. Bind a local function with flet or labels, or " +
-		"a lambda in a let, or move the definition to the top level. A definition " +
+		"defun, lambda, flet or labels function, or benchmark body rebinds the global " +
+		"each time that body runs. The helper is not local: every call shares it and " +
+		"the name leaks into the package. Bind a local function with flet or labels, " +
+		"or a lambda in a let, or move the definition to the top level. A definition " +
 		"in a top-level let, progn, when or test body runs once, at load or when the " +
-		"test runs, and is not reported. A definition in the arguments of a macro " +
-		"call is not reported, since the lint does not know when the macro runs them.",
+		"test runs, and is not reported. Nor is one in the arguments of a top-level " +
+		"macro call: the lint does not expand macros, so it does not know whether " +
+		"the macro puts them in a function. Inside a function body, a macro call's " +
+		"arguments are treated as code and checked.",
 	Run: func(pass *Pass) error {
 		for _, expr := range pass.Exprs {
 			walkNestedDefuns(pass, expr)
@@ -52,6 +56,20 @@ func walkNestedDefuns(pass *Pass, expr *lisp.LVal) {
 		depth int
 	}
 	var frames []frame
+	report := func(op, name string, owner *lisp.LVal) {
+		outer := frames[len(frames)-1].op
+		if outer == "" {
+			outer = "a function"
+		}
+		pass.Report(Diagnostic{
+			Message: op + " " + name + " inside " + outer + " rebinds the package global " +
+				name + " each time the outer function runs",
+			Pos:    posFromSource(astutil.SourceLoc(owner)),
+			EndPos: endPosFromNode(owner),
+			Notes: []string{"bind a local function with flet or labels, or a lambda in a let, " +
+				"or move the " + op + " to the top level"},
+		})
+	}
 	w := codewalk.Walker{Visit: func(n *codewalk.Node) bool {
 		for len(frames) > 0 && frames[len(frames)-1].depth >= n.Depth {
 			frames = frames[:len(frames)-1]
@@ -66,25 +84,30 @@ func walkNestedDefuns(pass *Pass, expr *lisp.LVal) {
 				frames = append(frames, frame{op: op, depth: n.Depth})
 			}
 		case lisp.WalkDefine:
-			if len(frames) == 0 || !nestedDefiner(n.Op) || n.Owner == nil {
-				break
+			if len(frames) > 0 && nestedDefiner(n.Op) && n.Owner != nil {
+				report(n.Op, n.Node.Str, n.Owner)
 			}
-			outer := frames[len(frames)-1].op
-			if outer == "" {
-				outer = "a function"
+		case lisp.WalkForm:
+			head := HeadSymbol(n.Node)
+			// The walker gives a qualified lisp:defun no special form, so
+			// it emits no WalkDefine for it; it is the same definition.
+			if op, ok := strings.CutPrefix(head, "lisp:"); ok && len(frames) > 0 && nestedDefiner(op) &&
+				len(n.Node.Cells) > 1 && n.Node.Cells[1].Type == lisp.LSymbol {
+				report(op, n.Node.Cells[1].Str, n.Node)
 			}
-			pass.Report(Diagnostic{
-				Message: n.Op + " " + n.Node.Str + " inside " + outer + " rebinds the package global " +
-					n.Node.Str + " each time the outer function runs",
-				Pos:    posFromSource(astutil.SourceLoc(n.Owner)),
-				EndPos: endPosFromNode(n.Owner),
-				Notes: []string{"bind a local function with flet or labels, or a lambda in a let, " +
-					"or move the " + n.Op + " to the top level"},
-			})
+			// A benchmark body is not a function, but the runner calls it
+			// many times (benchmark-simple wraps it in dotimes), so a
+			// definition in it is rebound on every iteration, as in a
+			// function body.  A test body runs once and is not a frame.
+			switch head {
+			case "benchmark", "benchmark-simple", "testing:benchmark", "testing:benchmark-simple":
+				frames = append(frames, frame{op: head, depth: n.Depth})
+			}
 		default:
 		}
-		// Quoted data and quasiquote templates define nothing.
-		return n.Event != lisp.WalkForm || n.Op != "quasiquote"
+		// Keep walking quasiquote templates: the walker reports only their
+		// unquote holes, which run as code each time the template is built.
+		return true
 	}}
 	w.Walk(expr)
 }
