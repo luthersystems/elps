@@ -32,6 +32,17 @@
 # An override that expires between the PR going green and its merge turns the
 # post-merge push run on main red, so leave margin past the merge date.
 #
+# RESULT CHANGES
+# --------------
+# A change of what a Lisp function returns, with its name and formals kept,
+# can break a caller as a removal can.  The gate compares names and
+# formals, not results, so it cannot find such a change.  Record it here
+# anyway, so that the next release's notes list it under "Breaking
+# changes": surface `lisp`, the symbol in the form the gate prints (`math:*`
+# for several functions of one package), and a reason that says which
+# results change and which stay.  The gate reports such an entry as
+# `override-unmatched` from the start, which never fails it.
+#
 # FORMAT
 # ------
 # One override per line, five `|`-separated fields.  Blank lines and lines
@@ -59,3 +70,5 @@
 # surface | symbol | expires | issue | reason
 # ---------------------------------------------------------------------------
 lisp | lisp:get-default | 2027-02-10 | elps#944 | get-default is a special operator so it does not expand on each evaluation; calls keep their results and formals; substrate adopts it with the elps bump and an upgrade note for the lower step counts
+lisp | math:* | 2027-03-03 | elps#1031 | The signatures stay and some results change. The math functions that round (exp, ln, log, the trigonometric and hyperbolic functions and their inverses) now give on every CPU the bits Go 1.27 math gives on arm64. On arm64 built with Go 1.27 no result changes. On amd64 and other CPUs some results change, most in the last bit. A few change more, where Go's amd64 math is wrong: ln of a number below 2.2e-308 (golang/go#56600), and exp of a number near 709.6, and sinh and cosh near 709.6 or -709.6, which gave an infinity for a finite result (golang/go#81995). Machines that must agree, such as substrate endorsing peers, need a coordinated upgrade only where some of them are not arm64; substrate adopts it with the elps bump and an upgrade note
+lisp | lisp:pow | 2027-03-03 | elps#1031 | The signature stays and some results change. pow of floats with a fractional exponent now gives on every CPU the bits Go 1.27 math.Pow gives on arm64. On arm64 built with Go 1.27 no result changes. On amd64 and other CPUs some results change, most in the last bit. A few change more, where Go's amd64 math is wrong: pow of a number below 2.2e-308 (golang/go#56600). Integer pow, and pow with a whole exponent, keep their results on every CPU. Machines that must agree, such as substrate endorsing peers, need a coordinated upgrade only where some of them are not arm64; substrate adopts it with the elps bump and an upgrade note

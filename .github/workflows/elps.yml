@@ -168,6 +168,26 @@ jobs:
       - name: Tests
         run: make test
 
+      # The check that internal/detmath gives the results Go's math gives
+      # on arm64.  TestSameAsGo compares each function with Go's math over
+      # about 15 million inputs.  TestSameRoundingsAsGo compiles both for
+      # arm64 and checks that each function has as many fused multiply-adds,
+      # products, adds, divides and square roots, so a step that fuses where
+      # Go's build does not, or the reverse, fails even where no input of
+      # the sweep shows it.  Both need Go 1.27.4, the release detmath
+      # copies, and TestSameAsGo needs arm64 too, so they skip elsewhere.
+      # `make test` above runs them with the release go.mod names.  This
+      # step names the copied release itself, so a toolchain bump in go.mod
+      # cannot turn the check into a skip.
+      # DETMATH_SAME_AS_GO=1 makes the tests fail where they would skip.
+      # scripts/ci-gates-test.sh checks that this step stays, with the
+      # release the tests name.
+      - name: Deterministic math matches Go 1.27.4 (arm64)
+        env:
+          GOTOOLCHAIN: go1.27.4
+          DETMATH_SAME_AS_GO: "1"
+        run: go test -count=1 -v -run '^(TestSameAsGo|TestSameRoundingsAsGo)$' ./internal/detmath/
+
       - name: Race detection (full)
         run: make race
 
@@ -257,12 +277,39 @@ jobs:
       # Canonical and typed JSON must be byte-identical on every machine: the same
       # golden corpus the Linux job checks, on windows/amd64 and windows/386
       # (32-bit int). The full libjson suite also compiles on 386.
+      #
+      # bash, not the default pwsh. pwsh goes on past a program that fails
+      # and reports the exit code of the last command only, so when this
+      # step ran under pwsh and ended with `go env -u GOARCH`, which always
+      # succeeds, a failing go test above it still passed the step. bash
+      # (-e) fails the step at the first failing command. GOARCH is set for
+      # the one command, as in the step below, rather than with `go env -w`
+      # and `go env -u`, which bash would not reach after a failure.
       - name: Canonical and typed JSON golden corpus (amd64, 386)
+        shell: bash
         run: |
           go test -count=1 ./lisp/lisplib/libjson/typedgolden/
-          go env -w GOARCH=386
-          go test -count=1 ./lisp/lisplib/libjson/typedgolden/
-          go env -u GOARCH
+          GOARCH=386 go test -count=1 ./lisp/lisplib/libjson/typedgolden/
+
+      # The math functions and pow must give the same bits on every CPU, the
+      # bits Go's math gives on arm64 (internal/detmath).  lint-and-test
+      # checks on arm64 that they match Go's math, and checks their golden
+      # results.  This checks the golden results on amd64 at GOAMD64=v1,
+      # where math.FMA checks the CPU for FMA as it runs, at GOAMD64=v3,
+      # where the compiler fuses a multiply into an add as it does on arm64,
+      # and on 386, where math.FMA is software.  bash, for the reason given
+      # on the step above.  A GOAMD64=v3 binary needs AVX2, BMI2, FMA and the
+      # other x86-64-v3 features, which GitHub's hosted runners have.  On a
+      # CPU without them, Go stops the test binary as it starts ("This
+      # program can only be run on AMD64 processors with v3
+      # microarchitecture support"), so the step fails and cannot pass
+      # without the v3 run.
+      - name: Deterministic math golden (amd64, amd64 v3, 386)
+        shell: bash
+        run: |
+          go test -count=1 ./internal/detmath/ ./lisp/lisplib/libmath/
+          GOAMD64=v3 go test -count=1 ./internal/detmath/ ./lisp/lisplib/libmath/
+          GOARCH=386 go test -count=1 ./internal/detmath/ ./lisp/lisplib/libmath/
 
   json-386:
     name: Canonical and typed JSON (386)

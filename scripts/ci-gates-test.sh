@@ -4951,19 +4951,63 @@ else
 fi
 
 # Keep the byte freeze exercised on ARM64, Windows amd64 and Windows 386.
+# The Windows step must run under bash, as the deterministic math step
+# below must: under pwsh, which reports the exit code of the last command
+# only, a failing go test passed the step because a command after it
+# succeeded.
 GOLDEN_LINUX_JOB="$(sed -n '/^  lint-and-test:/,/^  build-windows:/p' "$ELPS_YML")"
 GOLDEN_WINDOWS_JOB="$(sed -n '/^  build-windows:/,/^  json-386:/p' "$ELPS_YML")"
+GOLDEN_WINDOWS_STEP="$(sed -n '/- name: Canonical and typed JSON golden corpus/,/^$/p' <<<"$GOLDEN_WINDOWS_JOB")"
 GOLDEN_386_JOB="$(sed -n '/^  json-386:/,/^  [a-z][a-z0-9-]*:$/p' "$ELPS_YML")"
 if grep -q 'runs-on: ubuntu-24.04-arm' <<<"$GOLDEN_LINUX_JOB" \
 	&& grep -q 'run: make test' <<<"$GOLDEN_LINUX_JOB" \
-	&& [ "$(grep -Fc 'go test -count=1 ./lisp/lisplib/libjson/typedgolden/' <<<"$GOLDEN_WINDOWS_JOB")" -eq 2 ] \
-	&& grep -q 'go env -w GOARCH=386' <<<"$GOLDEN_WINDOWS_JOB" \
+	&& grep -q 'shell: bash' <<<"$GOLDEN_WINDOWS_STEP" \
+	&& grep -Eq '^ +go test -count=1 \./lisp/lisplib/libjson/typedgolden/$' <<<"$GOLDEN_WINDOWS_STEP" \
+	&& grep -Eq '^ +GOARCH=386 go test -count=1 \./lisp/lisplib/libjson/typedgolden/$' <<<"$GOLDEN_WINDOWS_STEP" \
 	&& grep -q "GOARCH: '386'" <<<"$GOLDEN_386_JOB" \
 	&& grep -q "go test -count=1 -run 'Canonize|Typed|Canonical' ./lisp/lisplib/libjson/..." <<<"$GOLDEN_386_JOB" \
 	&& grep -Eq '^    needs: \[.*\bjson-386\b.*\]' "$ELPS_YML"; then
 	ok "canonical/typed golden corpus runs on ARM64, Windows amd64 and required 386 jobs"
 else
 	bad "canonical/typed golden corpus lost cross-platform CI coverage"
+fi
+
+# Keep the deterministic math golden (internal/detmath) exercised on ARM64,
+# where `make test` runs it, and on Windows amd64 at GOAMD64=v1 and v3 and on
+# 386.  A result that depends on the CPU fails only on a CPU that CI runs, so
+# a workflow edit that drops one of these would let such a result through
+# with every check green.  The step must run under bash: pwsh goes on past a
+# failing go test and reports the exit code of the last command.
+DETMATH_STEP="$(sed -n '/- name: Deterministic math golden/,/^$/p' <<<"$GOLDEN_WINDOWS_JOB")"
+if grep -q 'runs-on: ubuntu-24.04-arm' <<<"$GOLDEN_LINUX_JOB" \
+	&& grep -q 'run: make test' <<<"$GOLDEN_LINUX_JOB" \
+	&& grep -q 'shell: bash' <<<"$DETMATH_STEP" \
+	&& grep -Eq '^ +go test -count=1 \./internal/detmath/ \./lisp/lisplib/libmath/$' <<<"$DETMATH_STEP" \
+	&& grep -Eq '^ +GOAMD64=v3 go test -count=1 \./internal/detmath/ \./lisp/lisplib/libmath/$' <<<"$DETMATH_STEP" \
+	&& grep -Eq '^ +GOARCH=386 go test -count=1 \./internal/detmath/ \./lisp/lisplib/libmath/$' <<<"$DETMATH_STEP"; then
+	ok "deterministic math golden runs on ARM64 and on Windows amd64 (v1, v3) and 386"
+else
+	bad "deterministic math golden lost cross-CPU CI coverage (internal/detmath)"
+fi
+
+# TestSameAsGo and TestSameRoundingsAsGo are the check that
+# internal/detmath gives the results Go's math gives on arm64.  Both need
+# the Go release detmath copies, and TestSameAsGo needs arm64 too.
+# Elsewhere they skip, and a skip passes.  So the ARM64 job must keep the
+# step that runs them with GOTOOLCHAIN set to that release, the one
+# gomath_test.go names in copiedGo, and with DETMATH_SAME_AS_GO=1, which
+# makes the tests fail where they would skip.  Without the step, a
+# toolchain bump in go.mod would turn the check into a skip with every
+# other check green.
+DETMATH_GO="$(sed -n 's/^const copiedGo = "\(go[0-9][0-9.]*\)"$/\1/p' "${REPO_ROOT}/internal/detmath/gomath_test.go")"
+DETMATH_ARM64_STEP="$(sed -n '/- name: Deterministic math matches Go/,/^$/p' <<<"$GOLDEN_LINUX_JOB")"
+if [ -n "$DETMATH_GO" ] \
+	&& grep -Fq -e "GOTOOLCHAIN: ${DETMATH_GO}" <<<"$DETMATH_ARM64_STEP" \
+	&& grep -Fq -e 'DETMATH_SAME_AS_GO: "1"' <<<"$DETMATH_ARM64_STEP" \
+	&& grep -Fq -e "-run '^(TestSameAsGo|TestSameRoundingsAsGo)\$' ./internal/detmath/" <<<"$DETMATH_ARM64_STEP"; then
+	ok "TestSameAsGo and TestSameRoundingsAsGo run on ARM64 with ${DETMATH_GO}, the Go release internal/detmath copies"
+else
+	bad "the ARM64 job lost the TestSameAsGo and TestSameRoundingsAsGo step, or its GOTOOLCHAIN is not copiedGo (${DETMATH_GO:-not found}) of internal/detmath/gomath_test.go"
 fi
 
 echo
