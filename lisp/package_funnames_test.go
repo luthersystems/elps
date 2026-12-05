@@ -59,7 +59,7 @@ func TestFunNamesByFID(t *testing.T) {
 				t.Fatalf("after rebinding: %v", rebound)
 			}
 			// A new, smaller alias is seen too.  It goes to the VM's
-			// overlay and keeps the base (slotNew).
+			// overlay and keeps the base (slotOverlay.bindings).
 			pkg.Put(Symbol("aaa"), pkg.Get(Symbol("zfn")))
 			if pkg.base == nil {
 				t.Fatal("a new binding thawed the package")

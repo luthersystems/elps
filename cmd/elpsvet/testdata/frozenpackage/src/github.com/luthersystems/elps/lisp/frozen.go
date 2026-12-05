@@ -12,7 +12,12 @@ type Package struct {
 	base                 *packageBase
 	Name                 string
 	baseValues           []int
-	slotFunNames         map[string]string
+	slots                *slotOverlay
+}
+
+type slotOverlay struct {
+	funNames map[string]string
+	bindings map[string]int
 }
 
 type packageBase struct {
@@ -55,14 +60,16 @@ func bad(p *Package, b *packageBase, e embedded) {
 	b.bindings[0] = 0                                             // want "package table write outside the write gate"
 	b.pending = 0                                                 // want "package table write outside the write gate"
 	bindings := b.bindings
-	bindings[0] = 0           // want "package table write outside the write gate"
-	_ = &b.index              // want "package table write outside the write gate"
-	p.base = nil              // want "package table write outside the write gate"
-	p.baseValues[0] = 1       // want "package table write outside the write gate"
-	p.slotFunNames["f"] = "x" // want "package table write outside the write gate"
-	*p = Package{}            // want "package table write outside the write gate"
-	*b = packageBase{}        // want "package table write outside the write gate"
-	e.externals = nil         // want "package table write outside the write gate"
+	bindings[0] = 0             // want "package table write outside the write gate"
+	_ = &b.index                // want "package table write outside the write gate"
+	p.base = nil                // want "package table write outside the write gate"
+	p.baseValues[0] = 1         // want "package table write outside the write gate"
+	p.slots.funNames["f"] = "x" // want "package table write outside the write gate"
+	p.slots = &slotOverlay{}    // want "package table write outside the write gate"
+	p.slots.bindings = nil      // want "package table write outside the write gate"
+	*p = Package{}              // want "package table write outside the write gate"
+	*b = packageBase{}          // want "package table write outside the write gate"
+	e.externals = nil           // want "package table write outside the write gate"
 	m := p.symbols
 	m["x"] = 3     // want "package table write outside the write gate"
 	delete(m, "x") // want "package table write outside the write gate"
@@ -91,9 +98,15 @@ func reads(p *Package, b *packageBase) {
 	_ = Package{Name: "name"}
 }
 
-func NewPackage() *Package       { return &Package{symbols: make(map[string]int)} }
-func (p *Package) putName()      { p.symbols["x"] = 1 }
-func (p *Package) putSlot()      { p.baseValues[0] = 1; p.slotFunNames["f"] = "x" }
+func NewPackage() *Package  { return &Package{symbols: make(map[string]int)} }
+func (p *Package) putName() { p.symbols["x"] = 1 }
+func (p *Package) putSlot() { p.baseValues[0] = 1; p.slotsForWrite().funNames["f"] = "x" }
+func (p *Package) slotsForWrite() *slotOverlay {
+	if p.slots == nil {
+		p.slots = &slotOverlay{}
+	}
+	return p.slots
+}
 func (p *Package) setSymbolDoc() { p.symbolDocs["x"] = "doc" }
 func (p *Package) Export()       { p.externals = append(p.externals, "x") }
 func (p *Package) Exports()      { sort.Strings(p.externals) }
