@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 
 	"github.com/luthersystems/elps/internal/packagetable"
 	"github.com/luthersystems/elps/parser/lexer"
@@ -180,6 +181,11 @@ type Package struct {
 	// maintain funNames alongside it, and nothing on the read path repairs a
 	// funNames entry a direct assignment would have skipped.
 	symbols map[string]*LVal
+	// sharedFunNames holds the display names (funData.name) this package
+	// recorded for functions it defines whose funData a template shares with
+	// every VM (funData.shared).  It is nil until such a binding, which is
+	// rare: it takes rebinding a kernel builtin inside its own package.
+	sharedFunNames map[*funData]string
 	// symbolDocs maps a bound name to its documentation string.  It is
 	// allocated LAZILY, by setSymbolDoc, and is nil in a package whose
 	// symbols carry no docs — which is most of them: a docstring on a
@@ -1066,7 +1072,7 @@ func (pkg *Package) putName(name string, v *LVal) {
 	if v.Type == LFun {
 		pkg.funNames[v.FID()] = name
 		if v.Package() == pkg.Name {
-			v.funData().name = name // see funData.name
+			pkg.setFunName(v, name)
 		}
 	}
 	if pkg.lazy.inst != nil && pkg.symbols[name] == lazyPending {
@@ -1150,6 +1156,35 @@ func (pkg *Package) slotFunWrite(name string, v *LVal, oldFID string, hadFun boo
 		o.funNames[fid] = name
 	}
 	if v.Package() == pkg.Name {
-		v.funData().name = name // see funData.name
+		pkg.setFunName(v, name)
 	}
 }
+
+// setFunName records name as the display name of function v, which this
+// package defines and has just bound to name (see funData.name).  The
+// function data of a builtin a template shares with every VM is read by
+// all of them, so its name goes to this package's sharedFunNames instead,
+// which pkgFunName reads first; every VM then names the function as it would
+// have with a private copy.
+func (pkg *Package) setFunName(v *LVal, name string) {
+	fd := v.funData()
+	if !fd.shared {
+		fd.name = name
+		return
+	}
+	if pkg.sharedFunNames == nil {
+		pkg.sharedFunNames = make(map[*funData]string, 1)
+	}
+	pkg.sharedFunNames[fd] = name
+	sharedFunRenamed.Store(true)
+}
+
+// sharedFunRenamed is set, for the life of the process, the first time any
+// VM renames a builtin that a template shares (setFunName).  pkgFunName runs
+// on every function call, to name the stack frame, and until then it can
+// read a shared builtin's name from its funData with no lookup in the
+// package's sharedFunNames, which would cost a hash of the package name on
+// every call.  Such a rename takes rebinding a kernel builtin in its own
+// package, which programs almost never do; a process where one happens pays
+// that lookup on calls of shared builtins from then on.
+var sharedFunRenamed atomic.Bool

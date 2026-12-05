@@ -684,7 +684,18 @@ func (env *LEnv) pkgFunName(f *LVal) (string, error) {
 	if f.Type != LFun {
 		return "", fmt.Errorf("not a function: %v", f.Type)
 	}
-	if name := f.funData().name; name != "" {
+	fd := f.funData()
+	if fd.shared && sharedFunRenamed.Load() {
+		// A shared funData's name is the one it was published with; a
+		// binding in this VM since then recorded its name in the defining
+		// package instead (Package.setFunName).
+		if pkg := env.Runtime.Registry.packages[f.Package()]; pkg != nil {
+			if name, ok := pkg.sharedFunNames[fd]; ok {
+				return name, nil
+			}
+		}
+	}
+	if name := fd.name; name != "" {
 		return name, nil
 	}
 	pkgname := f.Package()

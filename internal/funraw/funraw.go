@@ -39,6 +39,13 @@ var Env func(v *lisp.LVal) *lisp.LEnv
 // from it are read-only to tooling; this is not an embedder mutation API.
 var Captures func(v *lisp.LVal) *lisp.LVal
 
+// TemplateShared reports whether v is a builtin that a template shares, one
+// value with no VM state, with every VM it mints instead of copying it into
+// each (luthersystems/elps#1039).  The fork checks in elpstest read it: such
+// a value is the same object in every fork by design, so sharing it is not
+// a leak between forks.
+var TemplateShared func(v *lisp.LVal) bool
+
 // CapturedBuiltin describes a Go function whose VM state is explicit; see
 // lisp.CapturedFun, which it is.
 type CapturedBuiltin = lisp.CapturedFun
@@ -62,4 +69,9 @@ func init() {
 		panic("funraw: package lisp did not inject the Captures accessor")
 	}
 	Captures = captures
+	shared, ok := hook.TemplateShared.(func(*lisp.LVal) bool)
+	if !ok {
+		panic("funraw: package lisp did not inject the TemplateShared accessor")
+	}
+	TemplateShared = shared
 }

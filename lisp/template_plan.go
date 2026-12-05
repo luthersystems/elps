@@ -149,8 +149,14 @@ type templateCompiler struct {
 	mapBackings map[templateMapIdentity]int
 	bytes       map[*[]byte]int
 	natives     map[any]int
-	cellsReady  []bool
-	plan        templatePlan
+	// shared holds the plan's own copy of each builtin every VM shares,
+	// indexed as the inventory's sharedQueue (templateSharesBuiltin).
+	shared []*LVal
+	// packages is the source's registry, read for the names its VM bound
+	// to builtins it shares (publishedName).
+	packages map[string]*Package
+	cellsReady []bool
+	plan       templatePlan
 }
 
 // compileTemplate consumes the quiescent source and temporary storage inventory.
@@ -163,6 +169,8 @@ func compileTemplate(env *LEnv, inventory *templateInventory) (templatePlan, err
 	c := templateCompiler{storage: storage, values: inventory.values, envs: inventory.envs, sealed: inventory.sealed,
 		functions: make(map[*funData]int), maps: make(map[*MapData]int, len(inventory.maps)), bytes: make(map[*[]byte]int, len(inventory.byteSeen)), natives: make(map[any]int),
 		mapBackings: make(map[templateMapIdentity]int), cellsReady: make([]bool, len(storage.cells))}
+	c.packages = env.Runtime.Registry.packages
+	c.shared = c.sharedBuiltins(inventory)
 	c.plan.values = make([]templateValue, len(inventory.valueQueue))
 	c.plan.envs = make([]templateEnv, len(inventory.envQueue))
 	c.plan.maps = make([]templateMap, 0, len(inventory.maps))
@@ -273,14 +281,156 @@ func (c *templateCompiler) ref(v *LVal) templateRef {
 		if c.sealed[v] {
 			return templateRef{shared: v}
 		}
-	} else if index := c.values[v]; index > 0 && index <= len(c.plan.values) {
+	} else if index, ok := c.values[v]; index > 0 && index <= len(c.plan.values) {
 		return templateRef{index: index}
+	} else if ok && index < 0 && -index <= len(c.shared) {
+		return templateRef{shared: c.shared[-index-1]}
 	}
 	if c.err == nil {
 		c.err = errors.New("template: value missing admitted identity")
 	}
 	return templateRef{}
 }
+
+// templateSharesBuiltin reports whether a template gives every VM one
+// shared copy of the function value v instead of a copy per VM
+// (luthersystems/elps#1039).  It is true for a Go builtin, special operator
+// or macro that captured no environment and no explicit captures, and whose
+// formals and body cells are all sealed with no hidden capacity.
+//
+// Such a value holds no VM state: its funData is fixed at construction (the
+// ownership checker exempts the same values for the same reason, allowlist
+// entry 3 in ownership_check_elpscheck.go), its Go function is already shared
+// with every VM once the builtin policy approves it, and its cells are
+// already shared program storage.  The one field a VM writes is the display
+// name a binding records (funData.name); a shared copy records it in the VM
+// instead (Package.sharedFunNames).  Copying such a value into each VM bought
+// nothing, and it was most of what a substrate VM copied: in a ui-core
+// phylum transaction, 16 of the 21 function values a VM built.
+//
+// Admission (valNode) and compilation (ref) both ask it, so a value it
+// accepts is never given a per-VM index.
+func templateSharesBuiltin(v *LVal) bool {
+	if v.Type != LFun {
+		return false
+	}
+	fd, ok := v.Native.(*funData)
+	if !ok || fd == nil || fd.builtin == nil || fd.env != nil || fd.captures != nil {
+		return false
+	}
+	// The same test as valNode's fast path for shared function cells: the
+	// copy keeps the source's cell slice, so every cell must already be
+	// immutable program storage and a Go caller must not be able to append
+	// into a capacity tail.
+	if cap(v.Cells) != len(v.Cells) {
+		return false
+	}
+	for _, cell := range v.Cells {
+		if cell != nil && !cell.sealed {
+			return false
+		}
+	}
+	return true
+}
+
+// sharedBuiltins returns the plan's own copies of the builtins in the
+// inventory's sharedQueue, which templateSharesBuiltin accepted, in the same
+// order.  The copies, not the source values, are shared, so that the plan
+// does not alias the source VM, which may keep running and rebind them.  Each
+// is copied as a per-VM copy would be (the header without its macro
+// expansion record, and the function data with a private definition
+// location) and its funData is marked shared, so that bindings record its
+// display name per VM.  Headers that shared a funData in the source share its
+// copy, as per-VM copies do.
+//
+// A funData is shared whole or not at all.  When the source also reaches it
+// through a header that is copied per VM (one whose cells are not all sealed,
+// which a Copy of a builtin can be), every header of it is demoted to a
+// per-VM copy here, before the plan's value table is sized, so that all its
+// headers keep one funData in each VM and a rename through one names them
+// all, as before.
+//
+// The copies are carved from two slabs, so that publication pays a fixed
+// number of allocations however many builtins the source binds.  The slabs
+// live as long as the plan or any VM that still holds one of the builtins.
+func (c *templateCompiler) sharedBuiltins(s *templateInventory) []*LVal {
+	if len(s.sharedQueue) == 0 {
+		return nil
+	}
+	copies := make(map[*funData]*funData, len(s.sharedQueue))
+	for _, v := range s.sharedQueue {
+		fd, _ := v.Native.(*funData) // templateSharesBuiltin checked the type
+		copies[fd] = nil
+	}
+	var demoted *funData // marks, in copies, a funData also reached per VM
+	for _, v := range s.valueQueue {
+		// Only a function value carries a *funData payload.
+		if fd, ok := v.Native.(*funData); ok {
+			if _, shared := copies[fd]; shared {
+				if demoted == nil {
+					demoted = new(funData)
+				}
+				copies[fd] = demoted
+			}
+		}
+	}
+	demote := demoted != nil
+	if demote {
+		kept := s.sharedQueue[:0]
+		for _, v := range s.sharedQueue {
+			fd, _ := v.Native.(*funData)
+			if copies[fd] != nil {
+				s.values[v] = len(s.valueQueue) + 1
+				s.valueQueue = append(s.valueQueue, v)
+				continue
+			}
+			kept = append(kept, v)
+			s.values[v] = -len(kept)
+		}
+		s.sharedQueue = kept
+		for fd, d := range copies {
+			if d != nil {
+				delete(copies, fd)
+			}
+		}
+	}
+	out := make([]*LVal, len(s.sharedQueue))
+	headers := make([]LVal, len(s.sharedQueue))
+	data := make([]funData, 0, len(s.sharedQueue))
+	for i, v := range s.sharedQueue {
+		fd, _ := v.Native.(*funData)
+		d := copies[fd]
+		if d == nil {
+			data = append(data, *fd)
+			d = &data[len(data)-1]
+			d.loc = fd.loc.Copy()
+			d.name = c.publishedName(fd)
+			d.shared = true
+			copies[fd] = d
+		}
+		headers[i] = *v
+		headers[i].Native = d //elps:mutates the plan's own header in the slab allocated above, before publication; no VM or source holds it yet
+		headers[i].setMacroExp(nil)
+		out[i] = &headers[i]
+	}
+	return out
+}
+
+// publishedName returns the display name (funData.name) to publish for
+// function data fd.  It is fd.name, unless the source is itself a VM of a
+// template that shares fd and has renamed it since: that VM recorded the
+// name in the defining package instead (Package.setFunName).
+func (c *templateCompiler) publishedName(fd *funData) string {
+	if fd.shared {
+		if pkg := c.packages[fd.pkg]; pkg != nil {
+			if name, ok := pkg.sharedFunNames[fd]; ok {
+				return name
+			}
+		}
+	}
+	return fd.name
+}
+
 func (c *templateCompiler) env(env *LEnv) int {
 	if env == nil {
 		return 0
@@ -333,6 +483,11 @@ func (c *templateCompiler) function(fd *funData) int {
 	// transient environment register, retain an owned immutable snapshot (#624).
 	function.header.loc = fd.loc.Copy()
 	function.header.captures = nil
+	// A shared funData reached here was demoted (sharedBuiltins): each VM
+	// gets its own copy again, which it may write, under the name the source
+	// VM last gave it.
+	function.header.name = c.publishedName(fd)
+	function.header.shared = false
 	if fd.captures != nil {
 		c.plan.numCaptures++
 		function.captures = c.plan.numCaptures
