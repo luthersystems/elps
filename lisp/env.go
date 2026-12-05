@@ -615,6 +615,9 @@ func (env *LEnv) get(k *LVal) *LVal {
 		return env.Errorf("unknown package: %q", ns)
 	}
 	lerr := pkg.getName(name)
+	if env.Runtime.globalHooks != nil {
+		env.Runtime.globalRead(ns, name, lerr)
+	}
 	if lerr.IsError() {
 		if err := env.ErrorAssociate(lerr); err != nil {
 			return err
@@ -645,6 +648,9 @@ func (env *LEnv) packageGet(k *LVal) *LVal {
 		lerr = env.Runtime.packageSlotGet(pkg, k)
 	} else {
 		lerr = pkg.get(k)
+	}
+	if env.Runtime.globalHooks != nil {
+		env.Runtime.globalRead(env.Runtime.Package.Name, k.Str, lerr)
 	}
 	if lerr.IsError() {
 		if err := env.ErrorAssociate(lerr); err != nil {
@@ -802,6 +808,9 @@ func (env *LEnv) update(k, v *LVal, fromLisp bool) *LVal {
 				}
 				return lerr
 			}
+			if env.Runtime.globalHooks != nil {
+				env.Runtime.globalWrite(env.Runtime.Package.Name, k.Str, v)
+			}
 			return Nil()
 		}
 		env = env.parent
@@ -851,6 +860,9 @@ func (env *LEnv) updateQualified(k, v *LVal, fromLisp bool) *LVal {
 		}
 		return lerr
 	}
+	if env.Runtime.globalHooks != nil {
+		env.Runtime.globalWrite(ns, name, v)
+	}
 	return Nil()
 }
 
@@ -877,6 +889,9 @@ func (env *LEnv) GetGlobal(k *LVal) *LVal {
 			return env.Errorf("unknown package: %q", ns)
 		}
 		lerr := pkg.getName(name)
+		if env.Runtime.globalHooks != nil {
+			env.Runtime.globalRead(ns, name, lerr)
+		}
 		if lerr.IsError() {
 			if err := env.ErrorAssociate(lerr); err != nil {
 				return err
@@ -897,7 +912,17 @@ func (env *LEnv) PutGlobalFromLisp(k, v *LVal) *LVal {
 	if err := env.checkLispPackageBinding(k.Str, false); err != nil {
 		return err
 	}
-	return env.PutGlobal(k, v)
+	lerr := env.PutGlobal(k, v)
+	if env.Runtime.globalHooks != nil && !lerr.IsError() {
+		// PutGlobal succeeded, so k is pkg:name or a bare name in the
+		// current package.
+		ns, name := env.Runtime.Package.Name, k.Str
+		if i := strings.IndexByte(k.Str, ':'); i > 0 {
+			ns, name = k.Str[:i], k.Str[i+1:]
+		}
+		env.Runtime.globalWrite(ns, name, v)
+	}
+	return lerr
 }
 
 // PutGlobal takes an LSymbol k and binds it to v in the current or explicitly
@@ -2125,6 +2150,9 @@ func (env *LEnv) evalSymbol(v *LVal) *LVal {
 		return env.Errorf("unknown package: %q", ns)
 	}
 	lerr := pkg.getName(name)
+	if env.Runtime.globalHooks != nil {
+		env.Runtime.globalRead(ns, name, lerr)
+	}
 	if lerr.IsError() {
 		if err := env.ErrorAssociate(lerr); err != nil {
 			return err

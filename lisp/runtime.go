@@ -78,6 +78,7 @@ type Runtime struct {
 	numsym                 atomicCounter
 	closures               atomicCounter // Closures created so far; let* reads it to learn whether an initializer could have captured its scope.
 	macroExpSeq            int64         // monotonic counter for macroExpansionInfo.ID
+	globalHooks            *GlobalHooks  // Host hooks on package reads and writes; see SetGlobalHooks.
 	LegacyKeywordFormals   bool          // Accept keyword parameter names with v1.61 semantics; see WithLegacyKeywordFormals.
 	loadCacheActive        bool          // Guards LoadCache re-entrancy; see (*LEnv).readCached.
 	stepsOverflowed        bool          // steps saturated: the true count exceeds math.MaxInt64, so it exceeds any budget.

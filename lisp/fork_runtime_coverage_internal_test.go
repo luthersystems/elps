@@ -67,8 +67,10 @@ var forkRuntimeFieldPolicy = map[string]string{
 	// Deliberately NOT carried: an observer the embedder attaches itself, or
 	// state about an evaluation/load in progress (the template is quiescent,
 	// so all of these are zero on it anyway).
-	"Profiler":        "not-carried",
-	"Debugger":        "not-carried",
+	"Profiler": "not-carried",
+	"Debugger": "not-carried",
+	// An observer the host attaches to one VM while it records a call.
+	"globalHooks":     "not-carried",
 	"conditionStack":  "not-carried",
 	"evalDepth":       "not-carried",
 	"loadDepth":       "not-carried",
