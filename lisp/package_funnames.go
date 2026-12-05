@@ -15,7 +15,7 @@ import (
 // materializing any binding.
 func (pkg *Package) NumBindings() int {
 	if pkg.base != nil {
-		return pkg.base.index.Len() + len(pkg.slotNew)
+		return pkg.base.index.Len() + len(pkg.slots.bound())
 	}
 	return len(pkg.symbols)
 }
@@ -60,7 +60,7 @@ func (pkg *Package) FunNamesByFID() (map[string]string, int) {
 			}
 			visit(name, funIdentity(v))
 		}
-		for name, v := range pkg.slotNew {
+		for name, v := range pkg.slots.bound() {
 			visit(name, funIdentity(v))
 		}
 		return out, read
@@ -200,7 +200,7 @@ func (pkg *Package) bindingMatchesFID(name, fid string) bool {
 // allocates nothing.
 func (pkg *Package) namesOfFID(fid string) fidNameView {
 	if pkg.base != nil {
-		return fidIndex{over: pkg.slotFidNames, base: pkg.base.fidNames}.view(fid)
+		return fidIndex{over: pkg.slots.fids(), base: pkg.base.fidNames}.view(fid)
 	}
 	return pkg.settledFIDs().view(fid)
 }
@@ -792,7 +792,7 @@ func (idx *fidIndex) pairs() []packagetable.Pair {
 // under this VM's overlay.  A write through it goes to the overlay only
 // through setSlotFIDNames.
 func (pkg *Package) frozenFIDIndex() *fidIndex {
-	return &fidIndex{base: pkg.base.fidNames, over: pkg.slotFidNames}
+	return &fidIndex{base: pkg.base.fidNames, over: pkg.slots.fids()}
 }
 
 // fidIndex returns an unfrozen package's index, building it from the
@@ -846,7 +846,7 @@ func (pkg *Package) bindingIdentity(name string) functionIdentity {
 	if pkg.base != nil {
 		i, ok := pkg.base.index.Lookup(name)
 		if !ok {
-			if v, ok := pkg.slotNew[name]; ok {
+			if v, ok := pkg.slots.bound()[name]; ok {
 				return funIdentity(v)
 			}
 			return functionIdentity{}
@@ -866,7 +866,7 @@ func (pkg *Package) bindingIsFun(name string, fd *funData) bool {
 	if pkg.base != nil {
 		i, ok := pkg.base.index.Lookup(name)
 		if !ok {
-			return sameFun(pkg.slotNew[name], fd)
+			return sameFun(pkg.slots.bound()[name], fd)
 		}
 		if v := pkg.slotValue(i); v != nil || pkg.lazy.inst == nil {
 			return sameFun(v, fd)
@@ -928,9 +928,11 @@ func (pkg *Package) slotFID(i int) (string, bool) {
 // frozen package.  An empty entry stays in the map while base has a list for
 // fid, so it hides the base list.
 func (pkg *Package) setSlotFIDNames(w fidWrite) {
-	idx := fidIndex{base: pkg.base.fidNames, over: pkg.slotFidNames}
+	o := pkg.slotsForWrite()
+	idx := fidIndex{base: pkg.base.fidNames, over: o.fidNames, spare: o.fidSpare}
 	idx.write(w)
-	pkg.slotFidNames = idx.over
+	o.fidNames = idx.over
+	o.fidSpare = idx.spare
 }
 
 // fidNameLists returns pkg's FID index as a table for template

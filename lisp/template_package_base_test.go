@@ -187,7 +187,7 @@ func TestTemplateFrozenPackageThawCostIsPerPackage(t *testing.T) {
 
 // A new binding in a frozen package costs the same small amount however big
 // the package is, because it goes to the VM's overlay instead of thawing a
-// copy (Package.slotNew).  Before the overlay a 500-symbol package copied all
+// copy (slotOverlay.bindings).  Before the overlay a 500-symbol package copied all
 // 500 bindings for one new name, and a program that ran a nested defun on
 // each request paid that on each request.
 func TestTemplateFrozenPackageNewBindingCostIsFlat(t *testing.T) {

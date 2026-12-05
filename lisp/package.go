@@ -220,7 +220,7 @@ type Package struct {
 	// each change until its first lookup (fidIndex.pending), and it takes a new
 	// function's first name from a spare block (fidIndex.insert), not one
 	// allocation per name.  A frozen package does not use it:
-	// it reads base.fidNames and this VM's slotFidNames overlay.
+	// it reads base.fidNames and this VM's slotOverlay.fidNames overlay.
 	fids *fidIndex
 	// lazy.inst is non-nil while some binding of this VM's package is not yet
 	// materialized from a lazy template plan: absent/nil slot storage, or (after
@@ -233,7 +233,7 @@ type Package struct {
 	// and the VM has not written it yet.  The base's tables
 	// are shared by every such VM and never written; symbols, funNames,
 	// symbolDocs and externals are nil.  A binding of a new name or a doc
-	// goes to this VM's overlays (slotNew, slotDocs) and keeps the base, so
+	// goes to this VM's overlays (slotOverlay.bindings, slotOverlay.symbolDocs) and keeps the base, so
 	// a package with a base may still hold this VM's writes.  A write to a
 	// shared table (an export) thaws the package (see ensureWritable): it
 	// gets private tables and base becomes nil, for this VM only.
@@ -242,31 +242,10 @@ type Package struct {
 	// Package.Seal); nil when the package is not sealed.  Go registration
 	// APIs remain available to the host after the package is sealed.
 	seal *packageSeal
-	// slotFunNames is this VM's overlay on base.funNames while the package
-	// is frozen: the FID->name entries that slot writes of function values
-	// recorded (see putSlot).  It is nil until the first such write, is
-	// consulted before the base by GetFunName, and is merged into the private
-	// table by thaw, so function naming matches an unfrozen package exactly.
-	slotFunNames map[string]string
-	// slotFidNames is this VM's overlay on base.fidNames while the package
-	// is frozen.  Each entry replaces the base list for its FID.  It is nil
-	// until the first slot write and moves into fids.over on thaw.
-	slotFidNames map[string]fidNames
-	// slotNew is this VM's overlay of new bindings on a frozen package: the
-	// names the shared index does not hold, bound after the VM was minted.
-	// Binding such a name used to thaw the package, copying all of its
-	// tables into the VM, so a program whose request code ran a nested
-	// defun, or set a global its load never bound, copied its whole package
-	// on every request.  That copy was 10% of the CPU of a write request in
-	// a production program.  The overlay costs one map entry instead.
-	// Reads consult it after the shared index misses, and thaw merges it
-	// into the private table.  It is nil until the first new binding.
-	slotNew map[string]*LVal
-	// slotDocs is this VM's overlay on base.symbolDocs while the package is
-	// frozen, so that a `(set 'name v "doc")` at request time records its
-	// doc without a copy either.  SymbolDoc reads it before the base, and
-	// thaw merges it.  It is nil until the first doc write.
-	slotDocs  map[string]string
+	// slots holds this VM's writes to a frozen package (see slotOverlay).
+	// It is nil until the first such write, and thaw merges it into the
+	// private tables and sets it back to nil.
+	slots     *slotOverlay
 	Name      string
 	Doc       string
 	externals []string
@@ -289,6 +268,102 @@ type Package struct {
 	// although it was not named frozen: it behaves exactly as an unfrozen
 	// package (Frozen reports false) and thaws on its first write.
 	unfrozenBase bool
+}
+
+// slotOverlay holds one VM's writes to a frozen package: the tables that
+// differ from the shared base for this VM only.  Every read goes through a
+// nil-safe getter, and only the write gate (slotsForWrite) allocates it.
+//
+// The five tables sit behind one pointer, not in Package, because a VM holds
+// a Package for every package in its environment and most of them never see
+// a write.  As fields of Package they cost 56 bytes in every package of
+// every VM minted from a template, written to or not; a forked VM's
+// retained size grew by more than 10% when they were added
+// (luthersystems/elps#1036, #1041).  Behind the pointer a package that is
+// never written costs 8 bytes.
+type slotOverlay struct {
+	// funNames is the overlay on base.funNames: the FID->name entries that
+	// slot writes of function values recorded (see putSlot).  It is
+	// consulted before the base by GetFunName, and is merged into the
+	// private table by thaw, so function naming matches an unfrozen package
+	// exactly.
+	funNames map[string]string
+	// fidNames is the overlay on base.fidNames.  Each entry replaces the
+	// base list for its FID.  It moves into fids.over on thaw.
+	fidNames map[string]fidNames
+	// bindings holds the new bindings: the names the shared index does not
+	// hold, bound after the VM was minted.  Binding such a name used to
+	// thaw the package, copying all of its tables into the VM, so a program
+	// whose request code ran a nested defun, or set a global its load never
+	// bound, copied its whole package on every request.  That copy was 10%
+	// of the CPU of a write request in a production program.  The overlay
+	// costs one map entry instead.  Reads consult it after the shared index
+	// misses, and thaw merges it into the private table.
+	bindings map[string]*LVal
+	// symbolDocs is the overlay on base.symbolDocs, so that a
+	// `(set 'name v "doc")` at request time records its doc without a copy
+	// either.  SymbolDoc reads it before the base, and thaw merges it.
+	symbolDocs map[string]string
+	// fidSpare backs the one-name lists that slot writes put in fidNames,
+	// as fidIndex.spare does for a thawed package's index.  setSlotFIDNames
+	// builds a fidIndex for each write, so without this the spare block
+	// would start empty on every write and each new function name would
+	// cost its own allocation.  A use-package into a frozen package binds
+	// one new name per export, so that loop paid one allocation per export
+	// once binding a new name stopped thawing (luthersystems/elps#1036).
+	// It moves into fids.spare on thaw, where it serves only the writes the
+	// index applies before its first lookup: settledFIDs builds the live
+	// index without a spare, since readers racing to build it must not
+	// share one array to write into.
+	fidSpare []string
+}
+
+// The getters read an overlay that may not exist yet: a nil overlay reads as
+// empty tables, which is what a VM that wrote nothing has.
+
+func (o *slotOverlay) funs() map[string]string {
+	if o == nil {
+		return nil
+	}
+	return o.funNames
+}
+
+func (o *slotOverlay) fids() map[string]fidNames {
+	if o == nil {
+		return nil
+	}
+	return o.fidNames
+}
+
+func (o *slotOverlay) spare() []string {
+	if o == nil {
+		return nil
+	}
+	return o.fidSpare
+}
+
+func (o *slotOverlay) bound() map[string]*LVal {
+	if o == nil {
+		return nil
+	}
+	return o.bindings
+}
+
+func (o *slotOverlay) docs() map[string]string {
+	if o == nil {
+		return nil
+	}
+	return o.symbolDocs
+}
+
+// slotsForWrite returns this VM's overlay of a frozen package, allocating it
+// on the first write.  Only the overlay write paths call it (putNew,
+// setSymbolDoc, slotFunWrite, setSlotFIDNames): a read must not allocate.
+func (pkg *Package) slotsForWrite() *slotOverlay {
+	if pkg.slots == nil {
+		pkg.slots = &slotOverlay{}
+	}
+	return pkg.slots
 }
 
 // packageBase holds a frozen package's read-only tables and binding descriptors.
@@ -431,7 +506,7 @@ func (pkg *Package) thaw() {
 	if base.onThaw != nil {
 		base.onThaw(pkg.Name)
 	}
-	symbols := make(map[string]*LVal, base.index.Len()+len(pkg.slotNew))
+	symbols := make(map[string]*LVal, base.index.Len()+len(pkg.slots.bound()))
 	for name, i := range base.index.All() {
 		// A slot a lazy plan has not materialized stays pending: a write to
 		// one binding must not build the rest of the package.
@@ -443,29 +518,26 @@ func (pkg *Package) thaw() {
 	}
 	// The overlay holds only names the base does not, so it adds to the
 	// copy and replaces nothing.
-	maps.Copy(symbols, pkg.slotNew)
-	pkg.slotNew = nil
+	maps.Copy(symbols, pkg.slots.bound())
 	funNames := base.funNames.Copy()
 	if funNames == nil {
 		funNames = make(map[string]string)
 	}
 	pkg.symbols = symbols
-	maps.Copy(funNames, pkg.slotFunNames)
+	maps.Copy(funNames, pkg.slots.funs())
 	pkg.funNames = funNames
-	pkg.slotFunNames = nil
 	// The FID index keeps reading the shared base, under this VM's
 	// overlay, so a thaw copies none of it.
-	pkg.fids = &fidIndex{base: base.fidNames, over: pkg.slotFidNames}
-	pkg.slotFidNames = nil
+	pkg.fids = &fidIndex{base: base.fidNames, over: pkg.slots.fids(), spare: pkg.slots.spare()}
 	docs := base.symbolDocs.Copy()
-	if len(pkg.slotDocs) > 0 {
+	if len(pkg.slots.docs()) > 0 {
 		if docs == nil {
-			docs = make(map[string]string, len(pkg.slotDocs))
+			docs = make(map[string]string, len(pkg.slots.docs()))
 		}
-		maps.Copy(docs, pkg.slotDocs)
+		maps.Copy(docs, pkg.slots.docs())
 	}
 	pkg.symbolDocs = docs
-	pkg.slotDocs = nil
+	pkg.slots = nil
 	pkg.externals = base.externals.Copy()
 	pkg.externalsSortedLen = 0
 	pkg.baseValues = nil
@@ -494,7 +566,7 @@ func (pkg *Package) lookupRaw(name string) (*LVal, bool) {
 	}
 	i, ok := pkg.base.index.Lookup(name)
 	if !ok {
-		v, ok := pkg.slotNew[name]
+		v, ok := pkg.slots.bound()[name]
 		return v, ok
 	}
 	return pkg.baseValue(i), true
@@ -514,11 +586,11 @@ func (pkg *Package) symbolTable() map[string]*LVal {
 		pkg.materializeSymbols()
 		return maps.Clone(pkg.symbols)
 	}
-	m := make(map[string]*LVal, pkg.base.index.Len()+len(pkg.slotNew))
+	m := make(map[string]*LVal, pkg.base.index.Len()+len(pkg.slots.bound()))
 	for name, i := range pkg.base.index.All() {
 		m[name] = pkg.baseValue(i)
 	}
-	maps.Copy(m, pkg.slotNew)
+	maps.Copy(m, pkg.slots.bound())
 	return m
 }
 
@@ -529,11 +601,11 @@ func (pkg *Package) funNameTable() map[string]string {
 		return maps.Clone(pkg.funNames)
 	}
 	m := pkg.base.funNames.Copy()
-	if len(pkg.slotFunNames) > 0 {
+	if len(pkg.slots.funs()) > 0 {
 		if m == nil {
-			m = make(map[string]string, len(pkg.slotFunNames))
+			m = make(map[string]string, len(pkg.slots.funs()))
 		}
-		maps.Copy(m, pkg.slotFunNames)
+		maps.Copy(m, pkg.slots.funs())
 	}
 	return m
 }
@@ -543,11 +615,11 @@ func (pkg *Package) symbolDocTable() map[string]string {
 		return maps.Clone(pkg.symbolDocs)
 	}
 	m := pkg.base.symbolDocs.Copy()
-	if len(pkg.slotDocs) > 0 {
+	if len(pkg.slots.docs()) > 0 {
 		if m == nil {
-			m = make(map[string]string, len(pkg.slotDocs))
+			m = make(map[string]string, len(pkg.slots.docs()))
 		}
-		maps.Copy(m, pkg.slotDocs)
+		maps.Copy(m, pkg.slots.docs())
 	}
 	return m
 }
@@ -694,10 +766,10 @@ func (pkg *Package) Symbol(name string) (*LVal, bool) {
 func (pkg *Package) SymbolNames() []string {
 	if pkg.base != nil {
 		names := pkg.base.index.Keys()
-		if len(pkg.slotNew) == 0 {
+		if len(pkg.slots.bound()) == 0 {
 			return names
 		}
-		for name := range pkg.slotNew {
+		for name := range pkg.slots.bound() {
 			names = append(names, name)
 		}
 		slices.Sort(names)
@@ -715,7 +787,7 @@ func (pkg *Package) SymbolNames() []string {
 // empty string when name has no documentation.
 func (pkg *Package) SymbolDoc(name string) string {
 	if pkg.base != nil {
-		if doc, ok := pkg.slotDocs[name]; ok {
+		if doc, ok := pkg.slots.docs()[name]; ok {
 			return doc
 		}
 		doc, _ := pkg.base.symbolDocs.Lookup(name)
@@ -728,14 +800,15 @@ func (pkg *Package) SymbolDoc(name string) string {
 // the package's doc table on first use.  It is the ONLY writer of
 // symbolDocs; the field's doc comment states why that matters (a nil table
 // is the common case, and only a writer may not assume the map exists).
-// A frozen package records the doc in this VM's slotDocs overlay instead of
-// thawing (see slotDocs).
+// A frozen package records the doc in this VM's slotOverlay.symbolDocs overlay instead of
+// thawing (see slotOverlay.symbolDocs).
 func (pkg *Package) setSymbolDoc(name, doc string) {
 	if pkg.base != nil {
-		if pkg.slotDocs == nil {
-			pkg.slotDocs = make(map[string]string, 1)
+		o := pkg.slotsForWrite()
+		if o.symbolDocs == nil {
+			o.symbolDocs = make(map[string]string, 1)
 		}
-		pkg.slotDocs[name] = doc
+		o.symbolDocs[name] = doc
 		return
 	}
 	if pkg.symbolDocs == nil {
@@ -909,7 +982,7 @@ func (pkg *Package) exportAll(names []string) {
 // FID.
 func (pkg *Package) GetFunName(fid string) string {
 	if pkg.base != nil {
-		if name, ok := pkg.slotFunNames[fid]; ok {
+		if name, ok := pkg.slots.funs()[fid]; ok {
 			return name
 		}
 		name, _ := pkg.base.funNames.Lookup(fid)
@@ -1011,8 +1084,8 @@ func (pkg *Package) putName(name string, v *LVal) {
 // putSlot rebinds a name a frozen package ALREADY binds by writing only this
 // VM's baseValues slot, without thawing, and reports whether it did.  It
 // reports false, leaving the package untouched, for a name the shared index
-// does not hold; the caller (putName) then binds it in this VM's slotNew
-// overlay through putNew, which keeps the base too.  A function value's FID->name entry goes to this VM's slotFunNames
+// does not hold; the caller (putName) then binds it in this VM's slotOverlay.bindings
+// overlay through putNew, which keeps the base too.  A function value's FID->name entry goes to this VM's slotOverlay.funNames
 // overlay unless the shared base already records exactly that entry.  The
 // observable effect is the thawed path's: the binding, the function's own
 // name and GetFunName all read as they would after putName on a thawed copy.
@@ -1033,7 +1106,7 @@ func (pkg *Package) putSlot(name string, v *LVal) bool {
 }
 
 // putNew binds a name the shared index of a frozen package does not hold,
-// in this VM's slotNew overlay, without thawing (see slotNew).  As with
+// in this VM's slotOverlay.bindings overlay, without thawing (see slotOverlay.bindings).  As with
 // putSlot, the observable effect is the thawed path's: the binding, the
 // function's own name and GetFunName read as they would after putName on a
 // thawed copy, and the base, other VMs' overlays and the template are
@@ -1041,14 +1114,15 @@ func (pkg *Package) putSlot(name string, v *LVal) bool {
 func (pkg *Package) putNew(name string, v *LVal) {
 	var oldFID string
 	var hadFun bool
-	if old, ok := pkg.slotNew[name]; ok {
+	if old, ok := pkg.slots.bound()[name]; ok {
 		oldFID, hadFun = identityFID(funIdentity(old))
 	}
 	pkg.slotFunWrite(name, v, oldFID, hadFun)
-	if pkg.slotNew == nil {
-		pkg.slotNew = make(map[string]*LVal, 1)
+	o := pkg.slotsForWrite()
+	if o.bindings == nil {
+		o.bindings = make(map[string]*LVal, 1)
 	}
-	pkg.slotNew[name] = v
+	o.bindings[name] = v
 }
 
 // slotFunWrite records, in this VM's overlays of a frozen package, the
@@ -1071,12 +1145,15 @@ func (pkg *Package) slotFunWrite(name string, v *LVal, oldFID string, hadFun boo
 		pkg.setSlotFIDNames(fidWrite{fid: fid, name: name, add: true})
 	}
 	if prev, ok := pkg.base.funNames.Lookup(fid); ok && prev == name {
-		delete(pkg.slotFunNames, fid)
-	} else {
-		if pkg.slotFunNames == nil {
-			pkg.slotFunNames = make(map[string]string, 1)
+		if o := pkg.slots; o != nil {
+			delete(o.funNames, fid)
 		}
-		pkg.slotFunNames[fid] = name
+	} else {
+		o := pkg.slotsForWrite()
+		if o.funNames == nil {
+			o.funNames = make(map[string]string, 1)
+		}
+		o.funNames[fid] = name
 	}
 	if v.Package() == pkg.Name {
 		pkg.setFunName(v, name)
