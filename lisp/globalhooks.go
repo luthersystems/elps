@@ -106,3 +106,25 @@ func (r *Runtime) RewindSteps(m StepMark) {
 	r.stepsOverflowed = m.overflowed
 	r.stepBudgetOverflowed = m.budgetOverflow
 }
+
+// StepsFit reports whether n more steps would leave the current evaluation
+// within its step limit and the Runtime within its shared step budget.
+//
+// Why it exists: the route cache in luthersystems/substrate#1181 charges a
+// cached route's recorded steps all at once, after it has checked the
+// entry.  A peer without the cache runs the route and, if a limit is
+// crossed, stops partway with fewer keys read.  The cache asks first and
+// runs the route itself when the steps would not fit, so both peers stop at
+// the same step with the same reads.
+func (r *Runtime) StepsFit(n int64) bool {
+	if n < 0 {
+		return false
+	}
+	if r.maxSteps > 0 && (r.stepsOverflowed || n > r.maxSteps-r.steps) {
+		return false
+	}
+	if r.stepBudget > 0 && (r.stepBudgetOverflowed || n > r.stepBudget-r.stepBudgetUsed) {
+		return false
+	}
+	return true
+}

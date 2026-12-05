@@ -90,3 +90,25 @@ func TestRewindSteps(t *testing.T) {
 	assert.Greater(t, during, before+100)
 	assert.Equal(t, before, env.Runtime.TotalSteps())
 }
+
+func TestStepsFit(t *testing.T) {
+	rt := &lisp.Runtime{}
+	assert.True(t, rt.StepsFit(1<<40), "no limit")
+	assert.False(t, rt.StepsFit(-1))
+	rt.SetStepBudget(100)
+	assert.True(t, rt.StepsFit(100))
+	assert.False(t, rt.StepsFit(101))
+	env := testEnv(t)
+	env.Runtime.SetStepBudget(1000)
+	var fit, over bool
+	env.AddBuiltins(true, elpsutil.Function("probe", lisp.Formals(), func(env *lisp.LEnv, _ *lisp.LVal) *lisp.LVal {
+		_, used := env.Runtime.StepBudget()
+		fit = env.Runtime.StepsFit(1000 - used)
+		over = env.Runtime.StepsFit(1001 - used)
+		return lisp.Nil()
+	}))
+	v := env.LoadString("test", `(progn (dotimes (i 10) (+ i 1)) (probe))`)
+	require.NotEqual(t, lisp.LError, v.Type, "%v", v)
+	assert.True(t, fit)
+	assert.False(t, over)
+}
