@@ -278,6 +278,59 @@ func TestFIDIndexUsePackageAfterThaw(t *testing.T) {
 	}
 }
 
+// TestFIDIndexUsePackageIntoFrozen pins that a use-package into a frozen
+// package takes the first names of its overlay lists from one spare block
+// series, as a thawed package's index does (luthersystems/elps#855).  The
+// overlay builds a fidIndex for each write, so it must carry the spare block
+// on the package: without it, each of the 64 imports allocated its own
+// one-name list once binding a new name stopped thawing
+// (luthersystems/elps#1036).  A later thaw hands the block to the index.
+func TestFIDIndexUsePackageIntoFrozen(t *testing.T) {
+	source := templateOwnershipEnv()
+	user := source.Runtime.Package
+	lib := source.Runtime.Registry.DefinePackage("funs")
+	source.Runtime.Package = lib
+	for i := range 64 {
+		name := "funs" + strconv.Itoa(i)
+		lib.Put(Symbol(name), source.Lambda(Formals(), []*LVal{Int(i)}))
+		lib.Export(name)
+	}
+	source.Runtime.Package = user
+	tmpl, err := NewTemplate(source, TemplateWithFrozenPackages("user", "funs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	vm, err := tmpl.NewVM()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg := vm.Runtime.Registry.Package("user")
+	vm.UsePackage(Symbol("funs"))
+	if !pkg.Frozen() {
+		t.Fatal("use-package thawed the package")
+	}
+	if n := len(pkg.slotFidNames); n != 64 {
+		t.Fatalf("overlay holds %d FID lists, want 64", n)
+	}
+	// Blocks of 2, 4, 8, 16 and 32 back the first 62 names; the last 2
+	// start the next block.
+	if got := len(pkg.slotFidSpare); cap(pkg.slotFidSpare) != fidSpareBlock || got != 2 {
+		t.Fatalf("spare block holds %d of %d names, want 2 of %d", got, cap(pkg.slotFidSpare), fidSpareBlock)
+	}
+	var fns []*LVal
+	for i := range 64 {
+		fns = append(fns, pkg.Get(Symbol("funs"+strconv.Itoa(i))))
+	}
+	pkg.ensureWritable()
+	if pkg.Frozen() || pkg.fids == nil {
+		t.Fatal("thaw did not keep the index")
+	}
+	if pkg.slotFidSpare != nil || len(pkg.fids.spare) != 2 {
+		t.Fatalf("thaw left %d spare names on the package and %d on the index, want 0 and 2", len(pkg.slotFidSpare), len(pkg.fids.spare))
+	}
+	checkFIDIndex(t, vm, pkg, fns)
+}
+
 // TestFIDIndexPendingRuns rebinds names of a package many times between
 // lookups, on a cold package and on a thawed template VM, so the index
 // applies runs of pending writes of every length, past fidPendingMax

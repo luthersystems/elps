@@ -246,6 +246,18 @@ type Package struct {
 	// is frozen.  Each entry replaces the base list for its FID.  It is nil
 	// until the first slot write and moves into fids.over on thaw.
 	slotFidNames map[string]fidNames
+	// slotFidSpare backs the one-name lists that slot writes put in
+	// slotFidNames, as fidIndex.spare does for a thawed package's index.
+	// setSlotFIDNames builds a fidIndex for each write, so without this the
+	// spare block would start empty on every write and each new function
+	// name would cost its own allocation.  A use-package into a frozen
+	// package binds one new name per export, so that loop paid one
+	// allocation per export once binding a new name stopped thawing
+	// (luthersystems/elps#1036).  It moves into fids.spare on thaw, where
+	// it serves only the writes the index applies before its first lookup:
+	// settledFIDs builds the live index without a spare, since readers
+	// racing to build it must not share one array to write into.
+	slotFidSpare []string
 	// slotNew is this VM's overlay of new bindings on a frozen package: the
 	// names the shared index does not hold, bound after the VM was minted.
 	// Binding such a name used to thaw the package, copying all of its
@@ -449,8 +461,9 @@ func (pkg *Package) thaw() {
 	pkg.slotFunNames = nil
 	// The FID index keeps reading the shared base, under this VM's
 	// overlay, so a thaw copies none of it.
-	pkg.fids = &fidIndex{base: base.fidNames, over: pkg.slotFidNames}
+	pkg.fids = &fidIndex{base: base.fidNames, over: pkg.slotFidNames, spare: pkg.slotFidSpare}
 	pkg.slotFidNames = nil
+	pkg.slotFidSpare = nil
 	docs := base.symbolDocs.Copy()
 	if len(pkg.slotDocs) > 0 {
 		if docs == nil {
