@@ -72,18 +72,35 @@ type ClosureIssue struct {
 // gensym calls return move on.  It returns an error for a value that is
 // not such a function.
 func (env *LEnv) CheckClosure(fn *LVal) ([]ClosureIssue, error) {
+	c, err := env.walkClosure(fn, "check closure", false)
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(c.issues, func(a, b ClosureIssue) int {
+		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Args, b.Args))
+	})
+	return slices.CompactFunc(c.issues, func(a, b ClosureIssue) bool {
+		return a.Name == b.Name && a.Kind == b.Kind && a.Args == b.Args
+	}), nil
+}
+
+// walkClosure walks fn's code as CheckClosure describes and returns the
+// walk's state.  It is the one walk behind CheckClosure and ClosureRefs, so
+// the two resolve every symbol the same way.  With refs it also records
+// each global reference.  what names the caller in errors.
+func (env *LEnv) walkClosure(fn *LVal, what string, refs bool) (*closureCheck, error) {
 	if fn == nil || fn.Type != LFun || fn.Builtin() != nil || fn.IsSpecialFun() || fn.funEnv() == nil || len(fn.Cells) == 0 {
-		return nil, errorOf(env.Errorf("check closure: not a lambda"))
+		return nil, errorOf(env.Errorf("%s: not a lambda", what))
 	}
 	pkg := env.Runtime.Registry.Package(fn.Package())
 	if pkg == nil {
-		return nil, errorOf(env.Errorf("check closure: unknown package: %q", fn.Package()))
+		return nil, errorOf(env.Errorf("%s: unknown package: %q", what, fn.Package()))
 	}
 	// The check is an evaluation of its own: called from Go it starts a
 	// new step count, as LEnv.Eval does, and the builtin macros it expands
 	// run inside it.
 	defer env.Runtime.beginEval()()
-	c := &closureCheck{env: env, pkg: pkg, captured: map[string]bool{}, skip: -1}
+	c := &closureCheck{env: env, pkg: pkg, captured: map[string]bool{}, skip: -1, collect: refs}
 	for fr := fn.funEnv(); fr != nil; fr = fr.Parent() {
 		for name := range fr.Bindings() {
 			c.captured[name] = true
@@ -114,12 +131,7 @@ func (env *LEnv) CheckClosure(fn *LVal) ([]ClosureIssue, error) {
 	if lerr := env.limitViolation(env.evalCtx); lerr != nil {
 		return nil, errorOf(lerr)
 	}
-	slices.SortFunc(c.issues, func(a, b ClosureIssue) int {
-		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Args, b.Args))
-	})
-	return slices.CompactFunc(c.issues, func(a, b ClosureIssue) bool {
-		return a.Name == b.Name && a.Kind == b.Kind && a.Args == b.Args
-	}), nil
+	return c, nil
 }
 
 // closureCheck is the state of one CheckClosure.
@@ -138,6 +150,9 @@ type closureCheck struct {
 	// skip, when nonnegative, ignores the events deeper than it: the
 	// arguments of a macro call.
 	skip int
+	// collect makes the walk record refs (ClosureRefs).
+	collect bool
+	refs    []ClosureRef
 }
 
 // walkedForm is a thread form the walk is inside: its depth, and how many
@@ -234,6 +249,9 @@ func (c *closureCheck) visit(n *WalkNode) bool {
 			return true
 		}
 		v := c.global(n.Node.Str)
+		if c.collect {
+			c.ref(n.Node.Str, v, n.Head && c.call != nil)
+		}
 		if !n.Head || c.call == nil {
 			if v == nil {
 				c.find(ClosureIssue{Kind: ClosureUnbound, Name: n.Node.Str, Message: "reads " + n.Node.Str + ", which is not defined"})
@@ -257,6 +275,9 @@ func (c *closureCheck) visit(n *WalkNode) bool {
 			}
 		}
 	case WalkSet:
+		if c.collect && !n.Bound && !c.local(n.Node.Str) {
+			c.refs = append(c.refs, ClosureRef{Name: n.Node.Str, Value: c.global(n.Node.Str), Kind: ClosureRefSet})
+		}
 		if !n.Bound && !c.local(n.Node.Str) && c.global(n.Node.Str) == nil {
 			c.find(ClosureIssue{Kind: ClosureUnbound, Name: n.Node.Str, Message: "sets " + n.Node.Str + ", which is not defined"})
 		}
