@@ -213,6 +213,16 @@ func (r *Runtime) Steps() int64 {
 	return r.steps
 }
 
+// StepLimit returns the per-evaluation step limit, 0 when there is none.
+// With Steps and StepBudget it tells an embedder whether a charge of n
+// steps would stop the evaluation, before it makes the charge.  A cache
+// that replays an evaluation's step count uses it to run the evaluation
+// instead when the charge would fail, so the error is the one the
+// evaluation itself raises.
+func (r *Runtime) StepLimit() int64 {
+	return r.maxSteps
+}
+
 // TotalSteps returns the number of steps consumed over the lifetime of the
 // Runtime, across every top-level evaluation.  Unlike Steps it is not reset
 // when a new evaluation begins.
@@ -608,6 +618,15 @@ func (r *Runtime) getEnvID() uint {
 
 func (r *Runtime) gensym() uint {
 	return r.numsym.Add(1)
+}
+
+// GenSymCount returns how many names LEnv.GenSym has made in r.  An embedder
+// that skips an evaluation it has seen before (a cache) compares the count
+// before and after the first evaluation: an evaluation that made gensym
+// names cannot be skipped, because the names every later gensym call
+// returns would then differ from those of a run that did not skip it.
+func (r *Runtime) GenSymCount() uint64 {
+	return r.numsym.Load()
 }
 
 // nextMacroExpID returns the next unique macro expansion node ID.
