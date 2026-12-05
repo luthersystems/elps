@@ -23,6 +23,9 @@ const (
 	// a macro written in Lisp, or a builtin macro whose expansion failed.
 	// Its arguments are not walked, so the code they hold is not reported.
 	ClosureRefMacro
+	// ClosureRefCaptured is a name one of fn's captured frames binds.  Its
+	// Value is the binding the code would see: the innermost frame's.
+	ClosureRefCaptured
 )
 
 // ClosureRef is one global reference that LEnv.ClosureRefs reports.
@@ -38,7 +41,10 @@ type ClosureRef struct {
 
 // ClosureRefs reports the globals that fn's code uses, resolved as
 // CheckClosure resolves them (the two share one walk), and the names that
-// fn's captured frames bind.  An embedder uses it to decide what a function
+// fn's captured frames bind, with their values (kind ClosureRefCaptured).
+// The captured values matter as much as the globals: a closure that calls a
+// function it captured runs that function's code, and a closure that reads
+// captured data computes from it, though neither is a global.  An embedder uses it to decide what a function
 // can depend on without running it: for example, to prove that a memoized
 // function reads nothing but its arguments and the globals it names.
 //
@@ -49,7 +55,9 @@ type ClosureRef struct {
 // the arguments of a macro written in Lisp (reported as ClosureRefMacro).
 // Code a reported function runs is not walked: call ClosureRefs on it.
 //
-// The refs are sorted by name and kind, each once; captured is sorted.
+// The refs are sorted by name and kind, each once; captured is sorted by
+// name.  Every captured binding is reported, used by the code or not:
+// the walk does not track which ones the code reads.
 //
 // Unlike CheckClosure, ClosureRefs leaves the runtime as it found it: the
 // steps the walk charges and the gensym names the builtin macros it expands
@@ -57,7 +65,7 @@ type ClosureRef struct {
 // that evaluation's step count nor the names its later gensym calls
 // return.  The walk still stops at the evaluation's step limit or budget,
 // or a cancelled context, with that error.
-func (env *LEnv) ClosureRefs(fn *LVal) (refs []ClosureRef, captured []string, err error) {
+func (env *LEnv) ClosureRefs(fn *LVal) (refs []ClosureRef, captured []ClosureRef, err error) {
 	defer env.Runtime.saveCounters()()
 	c, err := env.walkClosure(fn, "closure refs", true)
 	if err != nil {
@@ -69,10 +77,16 @@ func (env *LEnv) ClosureRefs(fn *LVal) (refs []ClosureRef, captured []string, er
 	refs = slices.CompactFunc(c.refs, func(a, b ClosureRef) bool {
 		return a.Name == b.Name && a.Kind == b.Kind
 	})
-	for name := range c.captured {
-		captured = append(captured, name)
+	seen := make(map[string]bool, len(c.captured))
+	for fr := fn.funEnv(); fr != nil; fr = fr.Parent() {
+		for name, v := range fr.Bindings() {
+			if !seen[name] {
+				seen[name] = true
+				captured = append(captured, ClosureRef{Name: name, Value: v, Kind: ClosureRefCaptured})
+			}
+		}
 	}
-	slices.Sort(captured)
+	slices.SortFunc(captured, func(a, b ClosureRef) int { return cmp.Compare(a.Name, b.Name) })
 	return refs, captured, nil
 }
 

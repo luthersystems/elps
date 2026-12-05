@@ -30,7 +30,13 @@ func closureRefs(t *testing.T, env *lisp.LEnv, src string) ([]string, []string) 
 		}
 		out[i] = fmt.Sprintf("%s %s%s", kinds[r.Kind], r.Name, bound)
 	}
-	return out, captured
+	names := make([]string, len(captured))
+	for i, c := range captured {
+		require.Equal(t, lisp.ClosureRefCaptured, c.Kind)
+		require.NotNil(t, c.Value)
+		names[i] = c.Name + "=" + c.Value.String()
+	}
+	return out, names
 }
 
 func TestClosureRefs(t *testing.T) {
@@ -60,7 +66,8 @@ func TestClosureRefs(t *testing.T) {
 		{"unbound", `(lambda () (nope missing))`, []string{"read missing (unbound)", "call nope (unbound)"}, nil},
 		{"qualified", `(lambda () (lisp:cons 1 2) (user:two 1 2))`, []string{"call lisp:cons", "call user:two"}, nil},
 		{"each ref once", `(lambda () (two 1 2) (two 3 4) value value)`, []string{"call two", "read value"}, nil},
-		{"captured", `(let ((h (lambda (x) x)) (v 1)) (lambda () (h v)))`, []string{}, []string{"h", "v"}},
+		{"captured", `(let ((h (lambda (x) x)) (v 1)) (lambda () (h v)))`, []string{}, []string{"v=1"}},
+		{"innermost capture wins", `(let ((v 1)) (let ((v 2)) (lambda () v)))`, []string{}, []string{"v=2"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
