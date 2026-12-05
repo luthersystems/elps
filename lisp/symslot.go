@@ -128,9 +128,9 @@ func (rt *Runtime) packageSlotGet(pkg *Package, k *LVal) *LVal {
 	i, ok := b.index.Lookup(k.Str)
 	if !ok {
 		// A name this VM bound after it was minted lives in the overlay,
-		// not the shared index (Package.slotNew).  It gets no cache entry:
+		// not the shared index (slotOverlay.bindings).  It gets no cache entry:
 		// an entry holds a base slot.
-		if v, ok := pkg.slotNew[k.Str]; ok {
+		if v, ok := pkg.slots.bound()[k.Str]; ok {
 			checkSymSlot(pkg, k, v)
 			return v
 		}

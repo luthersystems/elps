@@ -17,7 +17,7 @@ func TestFrozenPackageAnalyzer(t *testing.T) {
 func TestPackageWriteAllowlist(t *testing.T) {
 	want := []string{
 		"Package.putName", "Package.setSymbolDoc", "Package.Export", "Package.Exports", "Package.exportSorted", "Package.exportAll", "Package.thaw", "Package.putSlot",
-		"Package.ensureBaseValues", "Package.setSlotFIDNames", "Package.putNew", "Package.slotFunWrite",
+		"Package.ensureBaseValues", "Package.setSlotFIDNames", "Package.putNew", "Package.slotFunWrite", "Package.slotsForWrite",
 		"NewPackage", "Package.reserve", "admitPackage", "templatePlan.instantiateEager", "templatePlan.instantiateLazy", "Package.fillSymbol", "Package.fillBaseValue", "templateCompiler.packageDescriptor", "packageBase.publish",
 	}
 	if len(packageWriteFunctions) != len(want) {

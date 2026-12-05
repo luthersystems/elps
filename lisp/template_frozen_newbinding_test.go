@@ -24,7 +24,7 @@ var newBindingWrites = []string{
 }
 
 // A binding of a new name in a frozen package does not thaw it: the name goes
-// to the VM's overlay (Package.slotNew).  The VM still matches a cold
+// to the VM's overlay (slotOverlay.bindings).  The VM still matches a cold
 // environment that ran the same code, in values, docs, function names and
 // SymbolNames order, and no other VM or the template sees the binding.
 func TestFrozenPackageNewBindingDoesNotThaw(t *testing.T) {
