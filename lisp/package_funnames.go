@@ -928,9 +928,10 @@ func (pkg *Package) slotFID(i int) (string, bool) {
 // frozen package.  An empty entry stays in the map while base has a list for
 // fid, so it hides the base list.
 func (pkg *Package) setSlotFIDNames(w fidWrite) {
-	idx := fidIndex{base: pkg.base.fidNames, over: pkg.slotFidNames}
+	idx := fidIndex{base: pkg.base.fidNames, over: pkg.slotFidNames, spare: pkg.slotFidSpare}
 	idx.write(w)
 	pkg.slotFidNames = idx.over
+	pkg.slotFidSpare = idx.spare
 }
 
 // fidNameLists returns pkg's FID index as a table for template
