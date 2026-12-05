@@ -253,7 +253,10 @@ type Package struct {
 	// name would cost its own allocation.  A use-package into a frozen
 	// package binds one new name per export, so that loop paid one
 	// allocation per export once binding a new name stopped thawing
-	// (luthersystems/elps#1036).  It moves into fids.spare on thaw.
+	// (luthersystems/elps#1036).  It moves into fids.spare on thaw, where
+	// it serves only the writes the index applies before its first lookup:
+	// settledFIDs builds the live index without a spare, since readers
+	// racing to build it must not share one array to write into.
 	slotFidSpare []string
 	// slotNew is this VM's overlay of new bindings on a frozen package: the
 	// names the shared index does not hold, bound after the VM was minted.
