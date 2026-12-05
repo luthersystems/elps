@@ -77,7 +77,21 @@ func (env *LEnv) ClosureRefs(fn *LVal) (refs []ClosureRef, captured []ClosureRef
 	refs = slices.CompactFunc(c.refs, func(a, b ClosureRef) bool {
 		return a.Name == b.Name && a.Kind == b.Kind
 	})
-	seen := make(map[string]bool, len(c.captured))
+	return refs, env.ClosureCaptured(fn), nil
+}
+
+// ClosureCaptured returns the bindings of fn's captured frames, as
+// ClosureRefs reports them, without walking fn's code.  It reads each
+// frame once and evaluates nothing, so an embedder that keeps what
+// ClosureRefs found for a piece of code can check cheaply, on each later
+// call, that the values the code captured are still the same.  It returns
+// nil for a value that is not a function written in Lisp.
+func (env *LEnv) ClosureCaptured(fn *LVal) []ClosureRef {
+	if fn == nil || fn.Type != LFun || fn.Builtin() != nil || fn.IsSpecialFun() {
+		return nil
+	}
+	var captured []ClosureRef
+	seen := map[string]bool{}
 	for fr := fn.funEnv(); fr != nil; fr = fr.Parent() {
 		for name, v := range fr.Bindings() {
 			if !seen[name] {
@@ -87,7 +101,7 @@ func (env *LEnv) ClosureRefs(fn *LVal) (refs []ClosureRef, captured []ClosureRef
 		}
 	}
 	slices.SortFunc(captured, func(a, b ClosureRef) int { return cmp.Compare(a.Name, b.Name) })
-	return refs, captured, nil
+	return captured
 }
 
 // ref records a reference to the global name, bound to v (nil when
