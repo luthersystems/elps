@@ -253,7 +253,7 @@ func TestFIDIndexUsePackageAfterThaw(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A new binding no longer thaws a frozen package (it goes to slotNew),
+	// A new binding no longer thaws a frozen package (it goes to slotOverlay.bindings),
 	// so thaw first: this test is about the thawed package's index.
 	pkg := vm.Runtime.Registry.Package("user")
 	pkg.ensureWritable()
@@ -309,13 +309,13 @@ func TestFIDIndexUsePackageIntoFrozen(t *testing.T) {
 	if !pkg.Frozen() {
 		t.Fatal("use-package thawed the package")
 	}
-	if n := len(pkg.slotFidNames); n != 64 {
+	if n := len(pkg.slots.fids()); n != 64 {
 		t.Fatalf("overlay holds %d FID lists, want 64", n)
 	}
 	// Blocks of 2, 4, 8, 16 and 32 back the first 62 names; the last 2
 	// start the next block.
-	if got := len(pkg.slotFidSpare); cap(pkg.slotFidSpare) != fidSpareBlock || got != 2 {
-		t.Fatalf("spare block holds %d of %d names, want 2 of %d", got, cap(pkg.slotFidSpare), fidSpareBlock)
+	if got := len(pkg.slots.spare()); cap(pkg.slots.spare()) != fidSpareBlock || got != 2 {
+		t.Fatalf("spare block holds %d of %d names, want 2 of %d", got, cap(pkg.slots.spare()), fidSpareBlock)
 	}
 	var fns []*LVal
 	for i := range 64 {
@@ -325,8 +325,8 @@ func TestFIDIndexUsePackageIntoFrozen(t *testing.T) {
 	if pkg.Frozen() || pkg.fids == nil {
 		t.Fatal("thaw did not keep the index")
 	}
-	if pkg.slotFidSpare != nil || len(pkg.fids.spare) != 2 {
-		t.Fatalf("thaw left %d spare names on the package and %d on the index, want 0 and 2", len(pkg.slotFidSpare), len(pkg.fids.spare))
+	if pkg.slots != nil || len(pkg.fids.spare) != 2 {
+		t.Fatalf("thaw left %d spare names on the package and %d on the index, want 0 and 2", len(pkg.slots.spare()), len(pkg.fids.spare))
 	}
 	checkFIDIndex(t, vm, pkg, fns)
 }
@@ -380,7 +380,7 @@ func TestFIDIndexPendingRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	pkg := vm.Runtime.Registry.Package("lib")
-	pkg.ensureWritable() // a new binding alone keeps the base (slotNew)
+	pkg.ensureWritable() // a new binding alone keeps the base (slotOverlay.bindings)
 	pkg.Put(Symbol("thaw"), Int(0))
 	if pkg.Frozen() {
 		t.Fatal("ensureWritable did not thaw the package")

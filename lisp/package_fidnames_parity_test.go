@@ -472,10 +472,10 @@ func TestFIDIndexSettledConcurrentReadersWithSet(t *testing.T) {
 		vmFn := pkg.Get(Symbol("b00"))
 		fid := vmFn.FID()
 
-		// Rebind an existing slot while frozen so slotFidNames[fid] promotes to
+		// Rebind an existing slot while frozen so slotOverlay.fidNames[fid] promotes to
 		// a *fidNameSet (> fidSetThreshold names).
 		pkg.Put(Symbol("b00"), Int(0))
-		if !pkg.Frozen() || pkg.slotFidNames[fid].set == nil {
+		if !pkg.Frozen() || pkg.slots.fids()[fid].set == nil {
 			t.Fatalf("expected frozen package with fidNameSet overlay, frozen=%v", pkg.Frozen())
 		}
 		// Thaw (a new binding alone no longer does); pkg.fids is not live
