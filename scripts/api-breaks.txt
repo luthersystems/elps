@@ -69,3 +69,4 @@
 # ---------------------------------------------------------------------------
 # surface | symbol | expires | issue | reason
 # ---------------------------------------------------------------------------
+go | lisp/x/profiler.NewOpenCensusAnnotator | 2027-01-31 | elps#1045 | OpenCensus is archived and the annotator had no callers; it made every importer of lisp/x/profiler (substrate's chaincode included) link go.opencensus.io and golang/groupcache. Use NewOpenTelemetryAnnotator instead.
