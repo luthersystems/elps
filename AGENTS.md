@@ -194,7 +194,7 @@ its tests; assemble it at runtime. To run the gate locally, see
   (alphabet, word bounds under a cursor, line lookup; byte columns) shared by
   `lsp/` and `mcpserver/` — never re-implement it locally.
 - **`internal/fuzzseed/`** — Seed corpora for the fuzz targets.
-- **`lisp/x/profiler/`** — Experimental profiling (callgrind, OpenCensus,
+- **`lisp/x/profiler/`** — Experimental profiling (callgrind, pprof,
   OpenTelemetry).
 
 Docs: `docs/lang.md` (language reference, embedded in the binary),
