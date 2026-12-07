@@ -47,6 +47,7 @@ type Runtime struct {
 	Registry               *PackageRegistry
 	Package                *Package
 	Stack                  *CallStack
+	globalHooks            *GlobalHooks              // Host hooks on package reads and writes; see SetGlobalHooks.
 	settings               map[string]bool           // Per-VM library flags; see Setting.
 	values                 map[string]any            // Per-VM value settings; see SetSettingValue.
 	vmValues               *vmValueTable             // Per-VM Lisp values; see SetVMValue.
