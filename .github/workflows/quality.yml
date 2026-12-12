@@ -25,7 +25,7 @@ jobs:
     permissions:
       contents: read
       issues: read # the work marker gate reads each named issue's state
-    uses: luthersystems/.github/.github/workflows/quality.yml@4e8bf04a35502684326dbb61d74b770dde397024 # v1.10.0
+    uses: luthersystems/.github/.github/workflows/quality.yml@58119c277d6b58ecca7f7436429fabd29541b968 # v1.10.1
     with:
       # Lint only the root module: tree-sitter-elps has its own CI.
       go-directories: "."

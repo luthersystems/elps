@@ -53,7 +53,7 @@ jobs:
       actions: read # read the CI Tests runs for the release commit
       contents: read # verify the release; the Claude App token creates it
       id-token: write # Bedrock role and the Claude App token
-    uses: luthersystems/.github/.github/workflows/release-tag.yml@4e8bf04a35502684326dbb61d74b770dde397024 # v1.10.0
+    uses: luthersystems/.github/.github/workflows/release-tag.yml@58119c277d6b58ecca7f7436429fabd29541b968 # v1.10.1
     with:
       version: ${{ inputs.version }}
       dry_run: ${{ inputs.dry_run }}
