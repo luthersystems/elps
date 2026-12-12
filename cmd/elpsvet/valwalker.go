@@ -235,6 +235,7 @@ var valueWalkerFunctions = map[string]string{ //nolint:gosec // G101: function n
 	"github.com/luthersystems/elps/minifier.reserveNamesThatStay":                          "syntax walker: visits every symbol of source forms, quoted or not, to reserve names",
 	"github.com/luthersystems/elps/parser/rdparser.Parser.ParseConsExpression":             "syntax walker: visits source forms with syntax and quote rules",
 	"github.com/luthersystems/elps/parser/rdparser.Parser.ParseList":                       "syntax walker: visits source forms with syntax and quote rules",
+	"github.com/luthersystems/elps/parser/rdparser.Parser.parseChildren":                   "syntax walker: visits source forms with syntax and quote rules",
 }
 
 type valueWalkFunc struct {
