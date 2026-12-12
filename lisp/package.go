@@ -222,9 +222,8 @@ type Package struct {
 	// allocation per name.  A frozen package does not use it:
 	// it reads base.fidNames and this VM's slotOverlay.fidNames overlay.
 	fids *fidIndex
-	// lazy.inst is non-nil while some binding of this VM's package is not yet
-	// materialized from a lazy template plan: absent/nil slot storage, or (after
-	// a thaw) a lazyPending entry in symbols. See template_lazy.go.
+	// lazy.inst keeps the plan alive until every pending binding has a
+	// private value or the VM has overwritten it. See template_lazy.go.
 	lazy lazyPackage
 	// base is non-nil while this Package belongs to a VM minted from a
 	// template that gave it a shared base -- it was named by
@@ -245,16 +244,14 @@ type Package struct {
 	// slots holds this VM's writes to a frozen package (see slotOverlay).
 	// It is nil until the first such write, and thaw merges it into the
 	// private tables and sets it back to nil.
-	slots     *slotOverlay
-	Name      string
-	Doc       string
-	externals []string
-	// baseValues holds this VM's values for base.index's slots. Until the
-	// first materialization or slot write it is nil: reads use the shared
-	// references in base.bindings. Once allocated, its storage belongs to
-	// this package alone, so retaining it cannot retain another package's
-	// VM values. No VM writes the template's binding descriptors.
-	baseValues []*LVal
+	slots *slotOverlay
+	// baseValues holds this VM's materialized and rebound slots. A lazy VM
+	// allocates only the pages it writes. Each package owns its table so
+	// retaining one package cannot retain another package's private slots.
+	baseValues *lazyTable[*LVal]
+	Name       string
+	Doc        string
+	externals  []string
 	// externalsSortedLen records the length externals had the last time
 	// Exports left it in sorted order.  It is a validity token, not a flag:
 	// every other writer of externals (Export, and the AddBuiltins family in
@@ -393,50 +390,125 @@ func (pkg *Package) Frozen() bool {
 	return pkg.base != nil && !pkg.unfrozenBase
 }
 
-// baseValue is the only read of a base slot: it materializes the slot from
-// a lazy plan on first read.
-func (pkg *Package) baseValue(i int) *LVal {
-	v := pkg.slotValue(i)
-	if v == nil && pkg.lazy.inst != nil {
-		v = pkg.fillBaseValue(i)
-	}
-	return v
+// Use baseValue(i).resolve() together so a rebind cannot invalidate the
+// read. Go can inline the slot lookup and the check for a miss separately.
+// Combining them puts the call to fillBaseValue over the inlining budget.
+type slotRead struct {
+	pkg   *Package
+	value *LVal
+	index int
 }
 
-// slotValue reads a slot without materializing it. A nil baseValues slice
-// uses the immutable descriptors; nil means either a pending or a nil binding.
-// Only the filling accessors and thaw/putSlot may consume that distinction.
+func (pkg *Package) baseValue(i int) slotRead {
+	return slotRead{pkg, pkg.slotValue(i), i}
+}
+
+func (s slotRead) resolve() *LVal {
+	if s.value != nil {
+		return s.value
+	}
+	return s.pkg.fillBaseValue(s.index)
+}
+
+// slotValue reads without forcing a private value. A missing page rules
+// out a rebind, so we can read the shared descriptor directly.
 func (pkg *Package) slotValue(i int) *LVal {
-	if pkg.baseValues == nil {
-		return pkg.base.bindings[i].value.shared
+	if t := pkg.baseValues; t != nil {
+		if len(t.pages) <= 1 {
+			// Eager arrays start at zero. A lazy VM can touch any page
+			// first, so reject offsets on either side with one check.
+			offset := i - t.firstSlot
+			if uint(offset) < uint(len(t.one[0])) {
+				return t.one[0][offset]
+			}
+		} else if page := t.pages[i>>packagePageBits]; page != nil {
+			return page[i&(1<<packagePageBits-1)]
+		}
 	}
-	return pkg.baseValues[i]
+	return pkg.base.bindings[i].value.shared
 }
 
-// ensureBaseValues gives this package private slot storage on its first fill
-// or write. Shared values are copied; per-VM values remain nil until reached.
+// A shared value (including nil) needs no instance. Only a plan index
+// requires the VM to build a private value after a slot miss.
+func (pkg *Package) unfilledRef(i int) templateRef {
+	ref := pkg.base.bindings[i].value
+	if ref.index != 0 {
+		pkg.checkPending()
+	}
+	return ref
+}
+
+// Thaw keeps pending bindings lazy. The private symbol table has no slot
+// numbers, so a marker needs the retained base to find its descriptor.
+func (pkg *Package) pendingSymbolRef(name string) templateRef {
+	pkg.checkPending()
+	i, _ := pkg.lazy.base.index.Lookup(name)
+	return pkg.lazy.base.bindings[i].value
+}
+
+// A bad pending count can release the instance early. Fail before
+// publishing a marker that no reader can resolve or following a stale one.
+func (pkg *Package) checkPending() {
+	if pkg.lazy.inst == nil {
+		panic("pending package binding without a lazy instance")
+	}
+}
+
+// With 32 pointers per page, both the first page with its table header
+// and a pair of later pages fit within Go's 512-byte pointer map threshold.
+const packagePageBits = 5
+
+// Delay the table until a fill or write, so shared reads cost no storage.
+// A full first page fits beside the header in a single allocation.
 func (pkg *Package) ensureBaseValues() {
 	if pkg.baseValues != nil {
 		return
 	}
-	pkg.baseValues = make([]*LVal, len(pkg.base.bindings))
-	for i, binding := range pkg.base.bindings {
-		pkg.baseValues[i] = binding.value.shared
+	n := len(pkg.base.bindings)
+	if n < 1<<packagePageBits {
+		// A short package can never need a second page. Give it only
+		// the slots it can use, even when it has just one binding.
+		pkg.baseValues = new(lazyTable[*LVal])
+		pkg.baseValues.initFlat(make([]*LVal, n))
+		return
 	}
+	first := new(struct {
+		values [1 << packagePageBits]*LVal
+		table  lazyTable[*LVal]
+	})
+	t := &first.table
+	t.init(n, packagePageBits)
+	t.one[0] = first.values[:]
+	t.pairPages = true
+	pkg.baseValues = t
 }
 
-// fillBaseValue materializes one base slot of a lazy package.
+// fillBaseValue resolves a miss from baseValue. Only private values
+// count as pending, so caching a shared pointer must not settle a slot.
 //
 //go:noinline
 func (pkg *Package) fillBaseValue(i int) *LVal {
-	lazy := &pkg.lazy
-	ref := lazy.base.bindings[i].value
+	ref := pkg.unfilledRef(i)
 	if ref.index == 0 {
-		return nil
+		// A non-nil shared value misses only on an existing page.
+		// Cache it there for later reads. A Go nil may have no page.
+		// Lisp's Nil() is a pointer, so a rebind to it never misses.
+		//
+		// Cache only while the package still has a lazy instance: reads
+		// already write slots in that phase (fills), so a VM in it is not
+		// shared across goroutines.  Once every binding has settled, a
+		// read must not write, because a host may share the settled
+		// package between goroutines (#397); those rare misses take this
+		// out-of-line path each time instead.
+		if ref.shared != nil && pkg.lazy.inst != nil {
+			pkg.baseValues.set(i, ref.shared)
+		}
+		return ref.shared
 	}
-	pkg.ensureBaseValues()
+	lazy := &pkg.lazy
 	v := lazy.inst.ref(ref)
-	pkg.baseValues[i] = v
+	pkg.ensureBaseValues()
+	pkg.baseValues.set(i, v)
 	lazy.settle(pkg)
 	return v
 }
@@ -468,8 +540,7 @@ func (pkg *Package) fillSymbol(name string) *LVal {
 	v := pkg.symbols[name]
 	if v == lazyPending {
 		lazy := &pkg.lazy
-		i, _ := lazy.base.index.Lookup(name)
-		v = lazy.inst.ref(lazy.base.bindings[i].value)
+		v = lazy.inst.ref(pkg.pendingSymbolRef(name))
 		pkg.symbols[name] = v
 		lazy.settle(pkg)
 	}
@@ -508,10 +579,12 @@ func (pkg *Package) thaw() {
 	}
 	symbols := make(map[string]*LVal, base.index.Len()+len(pkg.slots.bound()))
 	for name, i := range base.index.All() {
-		// A slot a lazy plan has not materialized stays pending: a write to
-		// one binding must not build the rest of the package.
-		if v := pkg.slotValue(i); v != nil || pkg.lazy.inst == nil || pkg.lazy.base.bindings[i].value.index == 0 {
+		// An export must not force pending bindings. Only a plan index
+		// needs a marker, since the descriptor can hold a shared nil.
+		if v := pkg.slotValue(i); v != nil {
 			symbols[name] = v
+		} else if ref := pkg.unfilledRef(i); ref.index == 0 {
+			symbols[name] = ref.shared
 		} else {
 			symbols[name] = lazyPending
 		}
@@ -540,7 +613,12 @@ func (pkg *Package) thaw() {
 	pkg.slots = nil
 	pkg.externals = base.externals.Copy()
 	pkg.externalsSortedLen = 0
-	pkg.baseValues = nil
+	if pkg.baseValues != nil {
+		// An eager package shares its allocation with the header. Clear
+		// both slice references so it releases the old slots after thaw.
+		*pkg.baseValues = lazyTable[*LVal]{}
+		pkg.baseValues = nil
+	}
 	pkg.unfrozenBase = false
 	pkg.base = nil
 }
@@ -554,22 +632,26 @@ func (pkg *Package) lookup(name string) (*LVal, bool) {
 	return v, ok
 }
 
-// lookupRaw is lookup without the thawed-table fill.  A base slot that a
-// lazy plan has not materialized is filled here, with the slot the index
-// lookup found, so the name is hashed once.  A pending binding of a thawed
-// table comes back as lazyPending; the callers (lookup, get, getName) must
-// pass it to lookupFill and never return it.
-func (pkg *Package) lookupRaw(name string) (*LVal, bool) {
+// Keep the map read small enough to inline into get, getName and lookup.
+// Each caller passes a thawed table's lazyPending marker to lookupFill.
+func (pkg *Package) lookupRaw(name string) (v *LVal, ok bool) {
 	if pkg.base == nil {
-		v, ok := pkg.symbols[name]
-		return v, ok
+		v, ok = pkg.symbols[name]
+	} else {
+		v, ok = pkg.lookupBase(name)
 	}
+	return v, ok
+}
+
+// Resolve a pending slot here while we have its index. Deferring the
+// fill to lookupFill would hash the name twice.
+func (pkg *Package) lookupBase(name string) (*LVal, bool) {
 	i, ok := pkg.base.index.Lookup(name)
 	if !ok {
 		v, ok := pkg.slots.bound()[name]
 		return v, ok
 	}
-	return pkg.baseValue(i), true
+	return pkg.baseValue(i).resolve(), true
 }
 
 // lookupFill materializes the thawed binding lookupRaw found pending.
@@ -588,7 +670,7 @@ func (pkg *Package) symbolTable() map[string]*LVal {
 	}
 	m := make(map[string]*LVal, pkg.base.index.Len()+len(pkg.slots.bound()))
 	for name, i := range pkg.base.index.All() {
-		m[name] = pkg.baseValue(i)
+		m[name] = pkg.baseValue(i).resolve()
 	}
 	maps.Copy(m, pkg.slots.bound())
 	return m
@@ -992,6 +1074,7 @@ func (pkg *Package) GetFunName(fid string) string {
 }
 
 // Put takes an LSymbol k and binds it to v in pkg.
+// Use Nil() for the empty list. Binding a nil Go pointer panics.
 //
 // Put stores v as given: it takes no admission walk (see AddPackage and
 // lisp/package_admit.go).  It is the write path every `set` reaches through
@@ -1098,10 +1181,13 @@ func (pkg *Package) putSlot(name string, v *LVal) bool {
 	oldFID, hadFun := pkg.slotFID(i)
 	pkg.slotFunWrite(name, v, oldFID, hadFun)
 	pkg.ensureBaseValues()
-	if pkg.lazy.inst != nil && pkg.baseValues[i] == nil && pkg.lazy.base.bindings[i].value.index != 0 {
-		pkg.lazy.settle(pkg) // overwriting a binding a lazy plan never materialized
+	slot := pkg.baseValues.slot(i)
+	// An overwrite settles the same pending binding as a first read.
+	// Check its descriptor before the write can hide a lost instance.
+	if *slot == nil && pkg.unfilledRef(i).index != 0 {
+		pkg.lazy.settle(pkg)
 	}
-	pkg.baseValues[i] = v
+	*slot = v
 	return true
 }
 

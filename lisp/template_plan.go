@@ -796,7 +796,7 @@ func (p *templatePlan) instantiateEager(config vmConfig) *LEnv {
 		*instance.values[index] = *out //elps:mutates templateObjects allocated these private destinations for this instance; no source or published VM points to them
 	}
 	// A frozen package's tables are not copied: it reads the plan's shared
-	// base, and only its slot values are per VM, one allocation per package so
+	// base, and only its slot values are per VM, one table per package so
 	// a retained package cannot keep another package's values alive. Every
 	// other package is rebuilt unfrozen and unpublished; only these
 	// constructors may initialize its tables without the write gate.
@@ -806,8 +806,15 @@ func (p *templatePlan) instantiateEager(config vmConfig) *LEnv {
 			for slot, binding := range pkg.base.bindings {
 				values[slot] = instance.ref(binding.value)
 			}
-			rt.Registry.packages[pkg.name] = &Package{Name: pkg.name, Doc: pkg.doc, seal: pkg.seal,
-				base: pkg.base, baseValues: values}
+			// Coallocate the header only for eager frozen packages. Lazy
+			// packages need no table at all until their first fill or write.
+			out := new(struct {
+				pkg   Package
+				table lazyTable[*LVal]
+			})
+			out.table.initFlat(values)
+			out.pkg = Package{Name: pkg.name, Doc: pkg.doc, seal: pkg.seal, base: pkg.base, baseValues: &out.table}
+			rt.Registry.packages[pkg.name] = &out.pkg
 			continue
 		}
 		out := &Package{Name: pkg.name, Doc: pkg.doc, symbols: make(map[string]*LVal, len(pkg.bindings)), funNames: make(map[string]string, len(pkg.funNames))}

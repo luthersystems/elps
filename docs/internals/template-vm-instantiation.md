@@ -51,7 +51,16 @@ the symbol-to-slot index, the function names, the docs and the exports. All
 VMs share these tables. They live in `internal/packagetable`, whose types
 give only reads, iteration and copies, so no code can change them by mistake.
 
-Each VM owns only its value slots (`baseValues`), one slot per name.
+Each VM owns its value slots (`baseValues`), one slot per name.
+A lazy VM allocates storage on the first fill or write. A package with
+fewer than 32 bindings gets exactly one slot per binding. For larger
+packages the VM allocates the header and the first 32-slot page together.
+That page can be anywhere in the package. The VM adds a page list
+when it needs a second page. Only tables with more than two pages
+allocate later pages in pairs. The VM saves the second half for the next
+page it touches. This keeps each pair within 512 bytes and limits
+allocations for scattered reads. An eager VM stores all slots in one
+array and keeps the table header with the package.
 
 All writes that change a shared table pass one gate,
 `Package.ensureWritable`. The first such write (an export) calls
@@ -98,7 +107,12 @@ result is remembered by its plan index. So identity and sharing are the same
 as in the source graph: two bindings that point to one list still point to
 one list.
 
-- An unbuilt base slot is `nil` in `baseValues`.
+- A shared read uses the descriptor until the VM allocates that page.
+  Then the first read caches the pointer so later reads use the slot directly.
+  A shared read never allocates a page.
+- The VM builds a private value only for a nonzero plan index.
+  To bind the empty list, pass `lisp.Nil()`
+  to `Package.Put`. Binding a nil Go pointer panics.
 - An unbuilt thawed binding or sorted-map entry holds the `lazyPending`
   marker.
 - The builder uses an explicit work queue, not recursion, so a deep graph

@@ -73,6 +73,82 @@ func BenchmarkPackageGetVal(b *testing.B) {
 	}
 }
 
+// BenchmarkFrozenGlobalRead measures the global read in a hot loop. Use
+// one sealed symbol so the slot cache removes the cost of hashing its name.
+func BenchmarkFrozenGlobalRead(b *testing.B) {
+	source := templateOwnershipEnv()
+	// Keep car, constant and global together beyond page zero. Reading
+	// global gives both shared values a page without reading either one.
+	for i := range 100 {
+		source.Runtime.Package.Put(Symbol("binding-"+strconv.Itoa(i)), Int(i))
+	}
+	for _, def := range DefaultBuiltins() {
+		if def.Name() == "car" {
+			source.AddBuiltins(false, def)
+			break
+		}
+	}
+	constant := String("constant")
+	constant.SealAST()
+	source.Runtime.Package.Put(Symbol("constant"), constant)
+	source.Runtime.Package.Put(Symbol("global"), Int(42))
+	frozen := TemplateWithFrozenPackages("user")
+	policy := TemplateWithBuiltinPolicy(func(v *LVal) bool { return v.Builtin() != nil })
+	eager := []TemplateOption{frozen, policy, TemplateWithEagerInstantiation()}
+	lazy := []TemplateOption{frozen, policy}
+	for _, tc := range []struct {
+		name        string
+		opts        []TemplateOption
+		first, read string
+	}{
+		{"eager", eager, "global", "global"},
+		{"lazy", lazy, "global", "global"},
+		{"lazy-multiple-pages", lazy, "binding-0", "global"},
+		{"eager-shared-builtin", eager, "global", "car"},
+		{"lazy-shared-builtin", lazy, "global", "car"},
+		{"eager-shared-constant", eager, "global", "constant"},
+		{"lazy-shared-constant", lazy, "global", "constant"},
+		{"lazy-shared-missing-page", lazy, "binding-0", "car"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			tmpl, err := NewTemplate(source, tc.opts...)
+			if err != nil {
+				b.Fatal(err)
+			}
+			vm, err := tmpl.NewVM()
+			if err != nil {
+				b.Fatal(err)
+			}
+			// A fresh lazy package reads all shared values directly from
+			// the plan. Force a private table before warming the slot cache.
+			pkg := vm.Runtime.Package
+			if vm.Get(Symbol(tc.first)).IsError() || pkg.baseValues == nil || !pkg.Frozen() {
+				b.Fatal("expected a frozen package with private slots")
+			}
+			sym := Symbol(tc.read)
+			sym.SealAST()
+			for range symSlotWarmup + 1 {
+				vm.Get(sym)
+			}
+			if vm.Runtime.symSlots == nil || vm.Runtime.symSlots.entry(sym).sym != sym {
+				b.Fatal("expected a cached global")
+			}
+			got := vm.Get(sym)
+			if tc.read == "global" {
+				if got.Int != 42 {
+					b.Fatal(got)
+				}
+			} else if got == nil || got != pkg.base.bindings[vm.Runtime.symSlots.entry(sym).slot].value.shared {
+				b.Fatalf("%s must be shared by all VMs", tc.read)
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				vm.Get(sym)
+			}
+		})
+	}
+}
+
 // BenchmarkPackageGetFunParallel measures the concurrent case the fix
 // exists for: many goroutines reading one shared *Package.  Pre-fix this
 // benchmark is not merely slow, it is a fatal runtime error.
