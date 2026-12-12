@@ -311,6 +311,26 @@ func TestOwnMessageIsInvisibleFromLisp(t *testing.T) {
 	}
 }
 
+// TestMessageAccessorsReadNilRawMessageAsNull pins that a typed nil
+// *json.RawMessage, an unset optional Go field, reads as the message null in
+// every accessor, as json:dump-bytes already writes it, and never panics.
+func TestMessageAccessorsReadNilRawMessageAsNull(t *testing.T) {
+	env := newLispEnv(t)
+	require.NoError(t, lisp.GoError(env.PutGlobal(lisp.Symbol("msg"), lisp.Native((*json.RawMessage)(nil)))))
+	for expr, want := range map[string]string{
+		`(to-string (json:message-bytes msg))`: `"null"`,
+		`(json:load-message msg)`:              `()`,
+		`(to-string (json:dump-bytes msg))`:    `"null"`,
+	} {
+		t.Run(expr, func(t *testing.T) {
+			got := env.LoadString("test", expr)
+			require.False(t, lisp.IsInternalPanic(got), "%v", got)
+			require.NoError(t, lisp.GoError(got))
+			require.Equal(t, want, got.String())
+		})
+	}
+}
+
 // TestMessageAccessorsStillTakeAnEmbeddersRawMessage holds the compatibility
 // half of the type change.  json:message-bytes and json:load-message asserted
 // on *json.RawMessage before elps#412, so an embedder handing one to lisp for
