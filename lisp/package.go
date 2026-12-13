@@ -634,7 +634,7 @@ func (pkg *Package) lookup(name string) (*LVal, bool) {
 
 // Keep the map read small enough to inline into get, getName and lookup.
 // Each caller passes a thawed table's lazyPending marker to lookupFill.
-func (pkg *Package) lookupRaw(name string) (v *LVal, ok bool) {
+func (pkg *Package) lookupRaw(name string) (v *LVal, ok bool) { //nolint:nonamedreturns // one result pair keeps the cost under the inline budget (78 vs 89); get, getName and lookup call it on every symbol read
 	if pkg.base == nil {
 		v, ok = pkg.symbols[name]
 	} else {
