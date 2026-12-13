@@ -283,11 +283,9 @@ func (m sortedmap) keytype(k string) keytype {
 	return m.typemap()[k]
 }
 
-// textKey builds a string or quoted symbol key as a value, for the caller to
-// store in its one per-call key array.  Building it in place matters for
-// symbol keys: Quote(Symbol(k)) allocated twice per key (Quote copies a value
-// that is not yet quoted), and that was most of the cost of Keys and Entries
-// on maps with symbol keys.
+// textKey builds a string or quoted symbol key as a value.  The caller stores
+// it in one key array for the whole call, so Keys and Entries make one
+// allocation for all keys rather than one or two per key.
 func (m sortedmap) textKey(k string) LVal {
 	t := LString
 	if m.keytype(k) != stringkey {
@@ -527,8 +525,9 @@ func (m sortedmap) Set(key, val *LVal) *LVal {
 //
 // The arrays are jointly retained: holding one pair keeps all of them alive.
 // That is acceptable here because the caller supplied a buffer sized for the
-// whole map and every in-tree caller (the encoder, Keys, sortedMapString,
-// the sorted-map builtins) drops the entries as a unit.
+// whole map and every in-tree caller (the encoder, sortedMapString, the
+// sorted-map builtins) drops the entries as a unit.  Keys makes the same
+// trade for its key array; see its comment.
 func (m sortedmap) Entries(buf []*LVal) *LVal {
 	m.forceAll()
 	if len(m.ints()) != 0 {
@@ -560,9 +559,10 @@ func (m sortedmap) Entries(buf []*LVal) *LVal {
 // Keys builds the sorted key list directly rather than through Entries, so
 // it pays for no pair headers or value slots that would only be discarded.
 // The list and every key are fresh per call.  All keys of one call live in
-// one array (one allocation instead of one or two per key), so a program
-// that keeps a single key keeps that call's other keys alive too; key
-// values are small, so that is the cheaper trade.
+// one array, so a program that keeps a single key keeps every key of that
+// call, and their strings, reachable.  Callers almost always drop the key
+// list as a unit, so saving one or two allocations per key is the better
+// trade.
 func (m sortedmap) Keys() *LVal {
 	if len(m.ints()) != 0 {
 		return m.keysWithInts()

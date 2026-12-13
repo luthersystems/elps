@@ -1670,9 +1670,8 @@ func Range(from int, to int, implicitTo bool) Path {
 // other one open.
 //
 // #373 has since settled it the other way. lisp.clampCap now runs at every
-// kernel producer — "every sequence view that escapes into lisp is clamped
-// where it is produced, and every non-mutating append clamps its input where
-// it is read" — so an unclamped view from here would be the ONLY remaining
+// kernel producer, and non-mutating append copies into fresh storage, so an
+// unclamped view from here would be the ONLY remaining
 // producer of the aliasing, not one of many. Measured on the settled tree
 // before this clamp was added:
 //

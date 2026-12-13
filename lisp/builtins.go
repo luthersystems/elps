@@ -1638,14 +1638,14 @@ func listCdr(env *LEnv, v *LVal) *LVal {
 // subsequent append is forced to reallocate rather than write into whatever
 // spare capacity the backing array carries.
 //
-// This is the core of the issue #373 fix.  Every sequence view that escapes
-// into lisp is clamped where it is produced, and every non-mutating append
-// clamps its input where it is read; together those make it impossible for an
-// append to write through one value into another.  Clamping is free -- no
-// allocation, no copy -- and is a no-op for the exact-capacity slices that
-// make up the common case.  What it costs is that an append which previously
-// grew into a source's spare capacity must now reallocate.  That is the point
-// of the change, not an accident of it.
+// This is the core of the luthersystems/elps#373 fix.  Every sequence view
+// that escapes into lisp is clamped where it is produced.  Non-mutating
+// append copies lists and vectors into fresh storage (Cells.Append) and
+// clamps bytes where it reads them.  Together those make it impossible for
+// an append to write through one value into another.  Clamping is free -- no
+// allocation, no copy -- and is a no-op for exact-capacity slices.  What it
+// costs is that an append which could grow into a source's spare capacity
+// must reallocate.  That is the point of the change, not an accident of it.
 func clampCap(cells []*LVal) []*LVal {
 	return cells[:len(cells):len(cells)]
 }
@@ -3683,27 +3683,25 @@ func appendValues(env *LEnv, spec seqSpec, seq *LVal, vals []*LVal) *LVal {
 	if lerr := env.checkAlloc(len(cells) + len(vals)); lerr.IsError() {
 		return lerr
 	}
-	// The result never shares storage with seq, even when vals is empty:
-	// append is the non-mutating constructor, and a shared backing array
-	// let one append rewrite a value an earlier append had already handed
-	// back (issue #373; append! is the in-place accumulator).  Cells.Append
-	// copies both halves into one slice of exact length.  Growing with Go's
-	// append instead over-allocated by up to 2x, and the vector only ever
-	// used len of it, so repeated (set 'v (append 'vector v x)) paid for
-	// that slack on every call.  Building a vector that way is still
-	// quadratic; that cost is the point of #373.
+	// The result never shares storage with seq, even when vals is empty.
+	// append is the non-mutating constructor, so a shared backing array
+	// would let one append rewrite a value an earlier one returned
+	// (luthersystems/elps#373).  append! is the in-place accumulator.
+	// Cells.Append copies both halves into one slice of exact length.
+	// Exact length matters for vectors: Vector keeps only len cells, so
+	// any spare capacity from growing would be wasted on every call.
 	switch spec.kind {
 	case SeqList:
 		return Cells(cells).Append(vals...).List()
 	case SeqVector:
-		// A copy would make appending to a sealed literal safe, but the
-		// caller likely meant to mutate the program's literal, so a sealed,
-		// non-empty input raises the catchable modify-literal-error instead
-		// (issue #378); the remedy is (append 'vector (copy lit) ...).  The
-		// empty case is allowed on purpose: cdr, rest and friends return the
-		// shared sealed empty list, so erroring on it would make
-		// (append 'vector (rest xs) v) fail only for short xs (see
-		// CondModifyLiteral).
+		// A sealed, non-empty input raises the catchable
+		// modify-literal-error (luthersystems/elps#378).  The caller most
+		// likely meant to change the program's literal, which is shared.
+		// The remedy is (append 'vector (copy lit) ...).  An empty sealed
+		// input is allowed on purpose.  cdr, rest and friends return the
+		// shared sealed empty list, so an error would make
+		// (append 'vector (rest xs) v) fail only for short xs
+		// (see CondModifyLiteral).
 		if seq.sealed && len(cells) > 0 {
 			return errModifyLiteral(env)
 		}
