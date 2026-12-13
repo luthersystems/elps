@@ -3,6 +3,7 @@
 package lint
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -1528,6 +1529,37 @@ var AnalyzerUserArity = &Analyzer{
 				(sym.Kind == analysis.SymFunction || sym.Kind == analysis.SymMacro)
 		}
 
+		// Analysis does not resolve every call to the local definition: a
+		// call through use-package can stay unresolved or resolve to the
+		// imported External copy. For those the check falls back to the
+		// name, but only when the file defines that name once and the
+		// call's package can see it (visibleIn), so it never applies one
+		// package's signature to another package's function.
+		// One definition per name is all the fallback can use, so the map
+		// keeps that definition, or ambiguousDef once a second one shows
+		// up, rather than a slice per name.
+		defsByName := make(map[string]*analysis.Symbol)
+		// Names also bound locally (let, lambda params, ...) are skipped by
+		// the fallback: an unresolved call may mean the local binding.
+		locallyShadowed := make(map[string]bool)
+		for _, sym := range pass.Semantics.Symbols {
+			if sym == nil {
+				continue
+			}
+			if isLocalCallable(sym) {
+				if defsByName[sym.Name] == nil {
+					defsByName[sym.Name] = sym
+				} else {
+					defsByName[sym.Name] = ambiguousDef
+				}
+			}
+		}
+		for _, sym := range pass.Semantics.Symbols {
+			if sym != nil && sym.Scope != nil && sym.Scope != root && defsByName[sym.Name] != nil {
+				locallyShadowed[sym.Name] = true
+			}
+		}
+
 		// Prefer the definition each call resolves to: two packages in one
 		// file can define the same name with different signatures, and a
 		// bare-name lookup checked a call against whichever came last. The
@@ -1535,7 +1567,6 @@ var AnalyzerUserArity = &Analyzer{
 		// offset, and file names are compared normalized because the host
 		// may have analyzed the file under another spelling of its path.
 		passFile := analysis.NormalizePath(pass.Filename)
-		refAt := make(map[int]*analysis.Symbol)
 		// NormalizePath stats the file system and the LSP runs this on
 		// each keystroke, so normalize each distinct name once.
 		sameFile := map[string]bool{pass.Filename: true, passFile: true}
@@ -1547,43 +1578,90 @@ var AnalyzerUserArity = &Analyzer{
 			}
 			return same
 		}
-		for _, ref := range pass.Semantics.References {
+		// Only a call whose name the file defines as a function or macro
+		// can be checked, and a reference to a name's one definition is
+		// the common case, implied below by "neither here nor
+		// unresolved". So a lookup only needs the other references.
+		useful := func(ref *analysis.Reference) bool {
 			if ref == nil || ref.Source == nil || ref.Symbol == nil {
-				continue
+				return false
 			}
-			if !isSameFile(ref.Source.File) {
-				continue
-			}
-			refAt[ref.Source.Pos] = ref.Symbol
+			d := defsByName[ref.Symbol.Name]
+			return d != nil && ref.Symbol != d && isSameFile(ref.Source.File)
 		}
-
-		// Analysis does not resolve every call to the local definition: a
-		// call through use-package can stay unresolved or resolve to the
-		// imported External copy. For those the check falls back to the
-		// name, but only when the file defines that name once and the
-		// call's package can see it (visibleIn), so it never applies one
-		// package's signature to another package's function.
-		defsByName := make(map[string][]*analysis.Symbol)
-		// Names also bound locally (let, lambda params, ...) are skipped by
-		// the fallback: an unresolved call may mean the local binding.
-		locallyShadowed := make(map[string]bool)
-		for _, sym := range pass.Semantics.Symbols {
-			if sym == nil {
-				continue
+		// Analysis records references as it walks, so they normally come
+		// sorted by offset already and are searched in place. Copying them
+		// into an index, as a map and then a slice, was most of this
+		// analyzer's time and memory. Only an unsorted list is copied.
+		refs := pass.Semantics.References
+		var refAt []posSymbol
+		inOrder := referencesInOrder(refs)
+		if !inOrder {
+			for _, ref := range refs {
+				if useful(ref) {
+					refAt = append(refAt, posSymbol{ref.Source.Pos, ref.Symbol})
+				}
 			}
-			if isLocalCallable(sym) {
-				defsByName[sym.Name] = append(defsByName[sym.Name], sym)
-			} else if sym.Scope != nil && sym.Scope != root {
-				locallyShadowed[sym.Name] = true
+			slices.SortStableFunc(refAt, func(a, b posSymbol) int { return cmp.Compare(a.pos, b.pos) })
+		}
+		// referenceAt returns the symbol of the last useful reference at
+		// pos, or nil.
+		// The walk below meets calls in source order, so a cursor that
+		// only moves forward finds each one in constant time; a binary
+		// search is the fallback when an offset goes backwards.
+		next := 0 // the first reference past the last offset looked up
+		referenceAt := func(pos int) *analysis.Symbol {
+			if !inOrder {
+				return symbolAt(refAt, pos)
 			}
+			if next > 0 && refs[next-1].Source.Pos > pos {
+				next, _ = slices.BinarySearchFunc(refs, pos+1, func(r *analysis.Reference, p int) int { return cmp.Compare(r.Source.Pos, p) })
+			}
+			for next < len(refs) && refs[next].Source.Pos <= pos {
+				next++
+			}
+			for i := next; i > 0 && refs[i-1].Source.Pos == pos; i-- {
+				if useful(refs[i-1]) {
+					return refs[i-1].Symbol
+				}
+			}
+			return nil
+		}
+		// The offsets of unresolved calls to names the file defines. Only
+		// a call with no useful reference to a name defined once asks, so
+		// the list is built on the first such call.
+		var unresolvedAt []int
+		unresolvedBuilt := false
+		isUnresolved := func(pos int) bool {
+			if !unresolvedBuilt {
+				unresolvedBuilt = true
+				for _, u := range pass.Semantics.Unresolved {
+					if u != nil && u.Source != nil && defsByName[unqualifiedName(u.Name)] != nil &&
+						isSameFile(u.Source.File) {
+						unresolvedAt = append(unresolvedAt, u.Source.Pos)
+					}
+				}
+				slices.Sort(unresolvedAt)
+			}
+			_, found := slices.BinarySearch(unresolvedAt, pos)
+			return found
 		}
 
 		// A quoted list, and every list inside it, is data, never a call.
 		// Analysis records no reference there, so without this the name
 		// fallback would check '((put 1 2 3)) against put's signature.
-		quoted := make(map[*lisp.LVal]bool)
-		for _, e := range pass.Exprs {
-			markQuotedLists(e, false, quoted)
+		// Only a call with the wrong arity needs the answer, and those are
+		// rare, so the set is built the first time one is found: marking
+		// every quoted list up front cost about a sixth of this analyzer.
+		var quoted map[*lisp.LVal]bool
+		isQuoted := func(sexpr *lisp.LVal) bool {
+			if quoted == nil {
+				quoted = make(map[*lisp.LVal]bool)
+				for _, e := range pass.Exprs {
+					markQuotedLists(e, false, defsByName, quoted)
+				}
+			}
+			return quoted[sexpr]
 		}
 
 		// The package each top-level form runs in, and the packages each
@@ -1597,15 +1675,11 @@ var AnalyzerUserArity = &Analyzer{
 		}
 		uses := make(map[string]map[string]bool)
 		check := func(sexpr *lisp.LVal, depth int) {
-			if skipNodes[sexpr] || quoted[sexpr] {
+			if skipNodes[sexpr] {
 				return
 			}
 			head := HeadSymbol(sexpr)
 			if head == "" {
-				return
-			}
-			loc, ok := sexpr.Cells[0].Source()
-			if !ok {
 				return
 			}
 			// A qualified head (a:scale) names the same definition as its
@@ -1614,8 +1688,21 @@ var AnalyzerUserArity = &Analyzer{
 			if i := strings.LastIndexByte(head, ':'); i > 0 && i < len(head)-1 {
 				name, qualifier = head[i+1:], head[:i]
 			}
+			if defsByName[name] == nil {
+				return // the file defines no function or macro by this name
+			}
+			loc, ok := sexpr.Cells[0].Source()
+			if !ok {
+				return
+			}
 			var sym *analysis.Symbol
-			switch target := refAt[loc.Pos]; {
+			target := referenceAt(loc.Pos)
+			if d := defsByName[name]; target == nil && qualifier == "" && d != ambiguousDef {
+				if !isUnresolved(loc.Pos) {
+					target = d // resolved to the name's one definition
+				}
+			}
+			switch {
 			case target != nil && target.Name != name:
 				return // the offset matched some other symbol; do not guess
 			case isLocalCallable(target):
@@ -1630,16 +1717,16 @@ var AnalyzerUserArity = &Analyzer{
 				// file's definition only if it is in that package (a host
 				// package such as statedb may define the same name), and
 				// no local binding can shadow pkg:name.
-				defs := defsByName[name]
-				if len(defs) != 1 || (target != nil && target.Package != defs[0].Package) {
+				def := defsByName[name]
+				if def == ambiguousDef || (target != nil && target.Package != def.Package) {
 					break
 				}
 				if target != nil && (target.Source == nil || !isSameFile(target.Source.File)) {
 					break // imported from another file, whose signature may differ
 				}
-				if qualifier != "" && qualifier == defs[0].Package ||
-					qualifier == "" && !locallyShadowed[name] && visibleIn(pkg, defs[0].Package, uses) {
-					sym = defs[0]
+				if qualifier != "" && qualifier == def.Package ||
+					qualifier == "" && !locallyShadowed[name] && visibleIn(pkg, def.Package, uses) {
+					sym = def
 				}
 			}
 			if sym == nil {
@@ -1648,6 +1735,9 @@ var AnalyzerUserArity = &Analyzer{
 			argc := ArgCount(sexpr)
 			minArity := sym.Signature.MinArity()
 			maxArity := sym.Signature.MaxArity()
+			if argc >= minArity && (maxArity < 0 || argc <= maxArity) || isQuoted(sexpr) {
+				return
+			}
 			if argc < minArity {
 				src := SourceOf(sexpr)
 				pass.Report(Diagnostic{
@@ -1713,7 +1803,10 @@ func visibleIn(pkg, def string, uses map[string]map[string]bool) bool {
 // form, so user-arity never reads data as a call. A quote may be the
 // reader's flag on an LSExpr, an LQuote node (a quote of a quote), or a
 // (quote ...) form, so the walk descends through all three.
-func markQuotedLists(v *lisp.LVal, in bool, out map[*lisp.LVal]bool) {
+//
+// Only lists headed by a name in defs are recorded, since user-arity looks at
+// no other list; recording every quoted list cost more than the check.
+func markQuotedLists(v *lisp.LVal, in bool, defs map[string]*analysis.Symbol, out map[*lisp.LVal]bool) {
 	if v == nil {
 		return
 	}
@@ -1721,19 +1814,64 @@ func markQuotedLists(v *lisp.LVal, in bool, out map[*lisp.LVal]bool) {
 	case lisp.LSExpr:
 		in = in || v.IsQuoted() ||
 			(len(v.Cells) > 0 && (v.Cells[0].IsSymbol("quote") || v.Cells[0].IsSymbol("lisp:quote")))
-		if in {
+		if in && len(v.Cells) > 0 && v.Cells[0].Type == lisp.LSymbol &&
+			defs[unqualifiedName(v.Cells[0].Str)] != nil {
 			out[v] = true
 		}
 		for _, c := range v.Cells {
-			markQuotedLists(c, in, out)
+			markQuotedLists(c, in, defs, out)
 		}
 	case lisp.LQuote:
 		for _, c := range v.Cells {
-			markQuotedLists(c, true, out)
+			markQuotedLists(c, true, defs, out)
 		}
 	default:
 		// Atoms and runtime-only values hold no source lists.
 	}
+}
+
+// ambiguousDef stands in AnalyzerUserArity's defsByName for a name the file
+// defines more than once, where the name alone cannot pick a signature. A
+// sentinel rather than a count keeps the map's values one pointer wide: the
+// map is this analyzer's main allocation beyond what the arity checks share.
+var ambiguousDef = &analysis.Symbol{}
+
+// posSymbol is a reference's byte offset and the symbol it resolved to.
+type posSymbol struct {
+	pos int
+	sym *analysis.Symbol
+}
+
+// referencesInOrder reports whether every reference has a source and they are
+// sorted by byte offset, so they can be binary searched without a copy.
+func referencesInOrder(refs []*analysis.Reference) bool {
+	prev := -1
+	for _, r := range refs {
+		if r == nil || r.Source == nil || r.Source.Pos < prev {
+			return false
+		}
+		prev = r.Source.Pos
+	}
+	return true
+}
+
+// symbolAt returns the symbol of the last reference at pos in refs, which is
+// sorted by offset, or nil.
+func symbolAt(refs []posSymbol, pos int) *analysis.Symbol {
+	i, found := slices.BinarySearchFunc(refs, pos+1, func(r posSymbol, p int) int { return cmp.Compare(r.pos, p) })
+	_ = found
+	if i == 0 || refs[i-1].pos != pos {
+		return nil
+	}
+	return refs[i-1].sym
+}
+
+// unqualifiedName drops a package qualifier: a:scale gives scale.
+func unqualifiedName(sym string) string {
+	if i := strings.LastIndexByte(sym, ':'); i > 0 && i < len(sym)-1 {
+		return sym[i+1:]
+	}
+	return sym
 }
 
 // sourceString formats a token.Location for use in diagnostic notes.
