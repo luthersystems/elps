@@ -1585,7 +1585,7 @@ var AnalyzerUserArity = &Analyzer{
 				return
 			}
 			in = in || v.IsQuoted() ||
-				(len(v.Cells) > 0 && v.Cells[0].Type == lisp.LSymbol && v.Cells[0].Str == "quote")
+				(len(v.Cells) > 0 && v.Cells[0].IsSymbol("quote"))
 			if in {
 				quoted[v] = true
 			}
