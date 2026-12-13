@@ -3647,6 +3647,22 @@ func TestUserArity_Negative_Correct(t *testing.T) {
 	assertNoDiags(t, diags)
 }
 
+func TestUserArity_SameNameInDifferentPackages(t *testing.T) {
+	const source = `(in-package 'metric)
+(defun scale (n) (* n 1000))
+(scale 2)
+(in-package 'custom)
+(defun scale (n factor) (* n factor))
+(scale 2 3)`
+	assertNoDiags(t, lintCheckSemantic(t, AnalyzerUserArity, source))
+
+	diags := lintCheckSemantic(t, AnalyzerUserArity, source+"\n(in-package 'metric)\n(scale 2 3)")
+	require.Len(t, diags, 1)
+	assertDiagOnLine(t, diags, 8, "scale accepts at most 1")
+	require.Len(t, diags[0].Related, 1)
+	assert.Equal(t, 2, diags[0].Related[0].Location.Line)
+}
+
 func TestUserArity_Negative_Variadic(t *testing.T) {
 	source := "(defun my-list (&rest items) items)\n(my-list 1 2 3 4 5)"
 	diags := lintCheckSemantic(t, AnalyzerUserArity, source)

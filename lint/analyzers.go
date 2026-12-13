@@ -1521,22 +1521,23 @@ var AnalyzerUserArity = &Analyzer{
 		// Reuse aritySkipNodes to exclude formals lists and threading macro children.
 		skipNodes := aritySkipNodes(pass.Exprs)
 
-		// Build a set of function/macro names that are locally shadowed
-		// somewhere in the file (by let, let*, lambda params, etc.).
-		// When a name is shadowed, some call sites may refer to the local
-		// binding rather than the root-scope defun, so we conservatively
-		// skip arity checks for those names.
-		locallyShadowed := make(map[string]bool)
-		for _, sym := range pass.Semantics.Symbols {
-			if sym.Scope == nil || sym.Scope == pass.Semantics.RootScope {
+		// Use the definition each call resolves to. Two packages can
+		// define the same name with different signatures. The linter
+		// reparses the file, so match references by byte offset.
+		resolved := make(map[int]*analysis.Symbol)
+		for _, ref := range pass.Semantics.References {
+			if ref == nil || ref.Source == nil || ref.Source.File != pass.Filename {
 				continue
 			}
-			// Check if a root-scope function/macro has the same name.
-			rootSym := pass.Semantics.RootScope.LookupLocal(sym.Name)
-			if rootSym != nil && rootSym.Signature != nil &&
-				(rootSym.Kind == analysis.SymFunction || rootSym.Kind == analysis.SymMacro) {
-				locallyShadowed[sym.Name] = true
+			sym := ref.Symbol
+			if sym == nil || sym.Scope != pass.Semantics.RootScope || sym.External ||
+				sym.Signature == nil || sym.Source == nil {
+				continue
 			}
+			if sym.Kind != analysis.SymFunction && sym.Kind != analysis.SymMacro {
+				continue
+			}
+			resolved[ref.Source.Pos] = sym
 		}
 
 		WalkSExprs(pass.Exprs, func(sexpr *lisp.LVal, depth int) {
@@ -1547,18 +1548,10 @@ var AnalyzerUserArity = &Analyzer{
 			if head == "" {
 				return
 			}
-			sym := pass.Semantics.RootScope.Lookup(head)
-			if sym == nil || sym.Signature == nil || sym.Source == nil {
-				return // unknown or builtin — skip
-			}
-			if sym.External {
-				return // imported from workspace/package — may shadow builtins
-			}
-			if sym.Kind != analysis.SymFunction && sym.Kind != analysis.SymMacro {
+			loc, ok := sexpr.Cells[0].Source()
+			sym := resolved[loc.Pos]
+			if !ok || sym == nil || sym.Name != head {
 				return
-			}
-			if locallyShadowed[head] {
-				return // name is shadowed by a local binding somewhere
 			}
 			argc := ArgCount(sexpr)
 			minArity := sym.Signature.MinArity()
