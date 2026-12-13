@@ -1566,16 +1566,27 @@ var AnalyzerUserArity = &Analyzer{
 		// linter reparses the file, so references are matched by byte
 		// offset, and file names are compared normalized because the host
 		// may have analyzed the file under another spelling of its path.
-		passFile := analysis.NormalizePath(pass.Filename)
 		// NormalizePath stats the file system and the LSP runs this on
-		// each keystroke, so normalize each distinct name once.
-		sameFile := map[string]bool{pass.Filename: true, passFile: true}
+		// each keystroke, so normalize each distinct name once, and the
+		// pass's own name only when a reference names another spelling:
+		// usually every reference carries pass.Filename itself, and the
+		// stats for a deep path were most of this analyzer's allocations.
+		passFile := ""
+		sameFile := map[string]bool{pass.Filename: true}
 		isSameFile := func(file string) bool {
 			same, seen := sameFile[file]
-			if !seen {
-				same = analysis.NormalizePath(file) == passFile
-				sameFile[file] = same
+			if seen {
+				return same
 			}
+			if passFile == "" {
+				passFile = analysis.NormalizePath(pass.Filename)
+				sameFile[passFile] = true
+				if same, seen = sameFile[file]; seen {
+					return same
+				}
+			}
+			same = analysis.NormalizePath(file) == passFile
+			sameFile[file] = same
 			return same
 		}
 		// Only a call whose name the file defines as a function or macro
@@ -1675,9 +1686,6 @@ var AnalyzerUserArity = &Analyzer{
 		}
 		uses := make(map[string]map[string]bool)
 		check := func(sexpr *lisp.LVal, depth int) {
-			if skipNodes[sexpr] {
-				return
-			}
 			head := HeadSymbol(sexpr)
 			if head == "" {
 				return
@@ -1690,6 +1698,12 @@ var AnalyzerUserArity = &Analyzer{
 			}
 			if defsByName[name] == nil {
 				return // the file defines no function or macro by this name
+			}
+			// skipNodes is keyed by pointer and holds most of the file's
+			// lists, so it is the slowest test here; the name test above
+			// turns most lists away before it.
+			if skipNodes[sexpr] {
+				return
 			}
 			loc, ok := sexpr.Cells[0].Source()
 			if !ok {
