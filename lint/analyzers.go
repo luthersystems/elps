@@ -1521,23 +1521,48 @@ var AnalyzerUserArity = &Analyzer{
 		// Reuse aritySkipNodes to exclude formals lists and threading macro children.
 		skipNodes := aritySkipNodes(pass.Exprs)
 
-		// Use the definition each call resolves to. Two packages can
-		// define the same name with different signatures. The linter
-		// reparses the file, so match references by byte offset.
-		resolved := make(map[int]*analysis.Symbol)
+		root := pass.Semantics.RootScope
+		isLocalCallable := func(sym *analysis.Symbol) bool {
+			return sym != nil && sym.Scope == root && !sym.External &&
+				sym.Signature != nil && sym.Source != nil &&
+				(sym.Kind == analysis.SymFunction || sym.Kind == analysis.SymMacro)
+		}
+
+		// Prefer the definition each call resolves to: two packages in one
+		// file can define the same name with different signatures, and a
+		// bare-name lookup checked a call against whichever came last. The
+		// linter reparses the file, so references are matched by byte
+		// offset, and file names are compared normalized because the host
+		// may have analyzed the file under another spelling of its path.
+		passFile := analysis.NormalizePath(pass.Filename)
+		refAt := make(map[int]*analysis.Symbol)
 		for _, ref := range pass.Semantics.References {
-			if ref == nil || ref.Source == nil || ref.Source.File != pass.Filename {
+			if ref == nil || ref.Source == nil || ref.Symbol == nil ||
+				analysis.NormalizePath(ref.Source.File) != passFile {
 				continue
 			}
-			sym := ref.Symbol
-			if sym == nil || sym.Scope != pass.Semantics.RootScope || sym.External ||
-				sym.Signature == nil || sym.Source == nil {
+			refAt[ref.Source.Pos] = ref.Symbol
+		}
+
+		// Analysis does not resolve every call to the local definition: a
+		// call through use-package can stay unresolved or resolve to the
+		// imported External copy. For those the check falls back to the
+		// name, as it did before calls were resolved, but only when the
+		// file defines that name once, so the fallback can never pick the
+		// wrong package's signature.
+		defsByName := make(map[string][]*analysis.Symbol)
+		// Names also bound locally (let, lambda params, ...) are skipped by
+		// the fallback: an unresolved call may mean the local binding.
+		locallyShadowed := make(map[string]bool)
+		for _, sym := range pass.Semantics.Symbols {
+			if sym == nil {
 				continue
 			}
-			if sym.Kind != analysis.SymFunction && sym.Kind != analysis.SymMacro {
-				continue
+			if isLocalCallable(sym) {
+				defsByName[sym.Name] = append(defsByName[sym.Name], sym)
+			} else if sym.Scope != nil && sym.Scope != root {
+				locallyShadowed[sym.Name] = true
 			}
-			resolved[ref.Source.Pos] = sym
 		}
 
 		WalkSExprs(pass.Exprs, func(sexpr *lisp.LVal, depth int) {
@@ -1549,8 +1574,34 @@ var AnalyzerUserArity = &Analyzer{
 				return
 			}
 			loc, ok := sexpr.Cells[0].Source()
-			sym := resolved[loc.Pos]
-			if !ok || sym == nil || sym.Name != head {
+			if !ok {
+				return
+			}
+			// A qualified head (a:scale) names the same definition as its
+			// bare name; the message keeps the spelling the user wrote.
+			name := head
+			if i := strings.LastIndexByte(head, ':'); i > 0 && i < len(head)-1 {
+				name = head[i+1:]
+			}
+			var sym *analysis.Symbol
+			switch target := refAt[loc.Pos]; {
+			case target != nil && target.Name != name:
+				return // the offset matched some other symbol; do not guess
+			case isLocalCallable(target):
+				sym = target
+			case target != nil && !target.External:
+				return // a local binding, a builtin, or a non-callable
+			default:
+				// Unresolved, or resolved to an imported External copy.
+				// An External target must be the import of that very
+				// definition, not a same-named one from another file.
+				defs := defsByName[name]
+				if len(defs) == 1 && !locallyShadowed[name] &&
+					(target == nil || target.Package == defs[0].Package) {
+					sym = defs[0]
+				}
+			}
+			if sym == nil {
 				return
 			}
 			argc := ArgCount(sexpr)

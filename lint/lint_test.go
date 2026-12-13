@@ -3663,6 +3663,22 @@ func TestUserArity_SameNameInDifferentPackages(t *testing.T) {
 	assert.Equal(t, 2, diags[0].Related[0].Location.Line)
 }
 
+// Calls that analysis does not resolve to the local definition (through
+// use-package, or a package-qualified head) must still be checked: resolving
+// calls per site fixed cross-package false positives, and must not drop these.
+func TestUserArity_CallsNotResolvedToLocalDef(t *testing.T) {
+	for _, tc := range []struct{ name, source string }{
+		{"use-package", "(in-package 'a)\n(export 'scale)\n(defun scale (n) n)\n(in-package 'b)\n(use-package 'a)\n(scale 1 2)"},
+		{"qualified", "(in-package 'a)\n(defun scale (n) n)\n(in-package 'b)\n(a:scale 1 2)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			diags := lintCheckSemantic(t, AnalyzerUserArity, tc.source)
+			require.Len(t, diags, 1)
+			assert.Contains(t, diags[0].Message, "accepts at most 1 argument(s), got 2")
+		})
+	}
+}
+
 func TestUserArity_Negative_Variadic(t *testing.T) {
 	source := "(defun my-list (&rest items) items)\n(my-list 1 2 3 4 5)"
 	diags := lintCheckSemantic(t, AnalyzerUserArity, source)
