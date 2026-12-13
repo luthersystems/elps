@@ -1539,16 +1539,19 @@ var AnalyzerUserArity = &Analyzer{
 		// NormalizePath stats the file system and the LSP runs this on
 		// each keystroke, so normalize each distinct name once.
 		sameFile := map[string]bool{pass.Filename: true, passFile: true}
+		isSameFile := func(file string) bool {
+			same, seen := sameFile[file]
+			if !seen {
+				same = analysis.NormalizePath(file) == passFile
+				sameFile[file] = same
+			}
+			return same
+		}
 		for _, ref := range pass.Semantics.References {
 			if ref == nil || ref.Source == nil || ref.Symbol == nil {
 				continue
 			}
-			same, seen := sameFile[ref.Source.File]
-			if !seen {
-				same = analysis.NormalizePath(ref.Source.File) == passFile
-				sameFile[ref.Source.File] = same
-			}
-			if !same {
+			if !isSameFile(ref.Source.File) {
 				continue
 			}
 			refAt[ref.Source.Pos] = ref.Symbol
@@ -1586,7 +1589,12 @@ var AnalyzerUserArity = &Analyzer{
 		// The package each top-level form runs in, and the packages each
 		// package uses, so the name fallback only reaches a definition
 		// the call can actually see.
+		// A file with no in-package runs in the workspace's default
+		// package, as analysis and Pass.expandedExprs assume.
 		pkg := "user"
+		if pass.Semantics.DefaultPackage != "" {
+			pkg = pass.Semantics.DefaultPackage
+		}
 		uses := make(map[string]map[string]bool)
 		check := func(sexpr *lisp.LVal, depth int) {
 			if skipNodes[sexpr] || quoted[sexpr] {
@@ -1626,6 +1634,9 @@ var AnalyzerUserArity = &Analyzer{
 				if len(defs) != 1 || (target != nil && target.Package != defs[0].Package) {
 					break
 				}
+				if target != nil && (target.Source == nil || !isSameFile(target.Source.File)) {
+					break // imported from another file, whose signature may differ
+				}
 				if qualifier != "" && qualifier == defs[0].Package ||
 					qualifier == "" && !locallyShadowed[name] && visibleIn(pkg, defs[0].Package, uses) {
 					sym = defs[0]
@@ -1659,7 +1670,7 @@ var AnalyzerUserArity = &Analyzer{
 			}
 		}
 		for _, e := range pass.Exprs {
-			if e != nil && e.Type == lisp.LSExpr && len(e.Cells) == 2 {
+			if e != nil && e.Type == lisp.LSExpr && !e.IsQuoted() && len(e.Cells) == 2 {
 				name := packageNameArg(e.Cells[1])
 				switch unqualifiedLispName(HeadSymbol(e)) {
 				case "in-package":

@@ -3688,6 +3688,24 @@ func TestUserArity_Negative_OtherPackageAndQuoted(t *testing.T) {
 	assertNoDiags(t, lintCheckSemantic(t, AnalyzerUserArity, source))
 }
 
+// A call that analysis resolves to another file's app:put is not checked
+// against this file's app:put, whose signature differs.
+func TestUserArity_Negative_ImportFromOtherFile(t *testing.T) {
+	dir := t.TempDir()
+	other := "(in-package 'app)\n(export 'put)\n(defun put (a b c) a)\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "0c.lisp"), []byte(other), 0o600))
+	source := "(in-package 'app)\n(export 'put)\n(defun put (k) k)\n(in-package 'b)\n(use-package 'app)\n(put 1 2 3)\n"
+	path := filepath.Join(dir, "a.lisp")
+	require.NoError(t, os.WriteFile(path, []byte(source), 0o600))
+	globals, pkgs, err := analysis.ScanWorkspaceFull(dir)
+	require.NoError(t, err)
+	l := &Linter{Analyzers: []*Analyzer{AnalyzerUserArity}}
+	diags, err := l.LintFileWithAnalysis([]byte(source), path,
+		&analysis.Config{ExtraGlobals: globals, PackageExports: pkgs, Filename: path})
+	require.NoError(t, err)
+	assertNoDiags(t, diags)
+}
+
 func TestUserArity_Negative_Variadic(t *testing.T) {
 	source := "(defun my-list (&rest items) items)\n(my-list 1 2 3 4 5)"
 	diags := lintCheckSemantic(t, AnalyzerUserArity, source)
