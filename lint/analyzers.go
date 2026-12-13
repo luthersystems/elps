@@ -1536,9 +1536,19 @@ var AnalyzerUserArity = &Analyzer{
 		// may have analyzed the file under another spelling of its path.
 		passFile := analysis.NormalizePath(pass.Filename)
 		refAt := make(map[int]*analysis.Symbol)
+		// NormalizePath stats the file system and the LSP runs this on
+		// each keystroke, so normalize each distinct name once.
+		sameFile := map[string]bool{pass.Filename: true, passFile: true}
 		for _, ref := range pass.Semantics.References {
-			if ref == nil || ref.Source == nil || ref.Symbol == nil ||
-				analysis.NormalizePath(ref.Source.File) != passFile {
+			if ref == nil || ref.Source == nil || ref.Symbol == nil {
+				continue
+			}
+			same, seen := sameFile[ref.Source.File]
+			if !seen {
+				same = analysis.NormalizePath(ref.Source.File) == passFile
+				sameFile[ref.Source.File] = same
+			}
+			if !same {
 				continue
 			}
 			refAt[ref.Source.Pos] = ref.Symbol
@@ -1565,8 +1575,30 @@ var AnalyzerUserArity = &Analyzer{
 			}
 		}
 
+		// A quoted list, and every list inside it, is data, never a call.
+		// Analysis records no reference there, so without this the name
+		// fallback would check '((put 1 2 3)) against put's signature.
+		quoted := make(map[*lisp.LVal]bool)
+		var markQuoted func(v *lisp.LVal, in bool)
+		markQuoted = func(v *lisp.LVal, in bool) {
+			if v == nil || v.Type != lisp.LSExpr {
+				return
+			}
+			in = in || v.IsQuoted() ||
+				(len(v.Cells) > 0 && v.Cells[0].Type == lisp.LSymbol && v.Cells[0].Str == "quote")
+			if in {
+				quoted[v] = true
+			}
+			for _, c := range v.Cells {
+				markQuoted(c, in)
+			}
+		}
+		for _, e := range pass.Exprs {
+			markQuoted(e, false)
+		}
+
 		WalkSExprs(pass.Exprs, func(sexpr *lisp.LVal, depth int) {
-			if skipNodes[sexpr] {
+			if skipNodes[sexpr] || quoted[sexpr] {
 				return
 			}
 			head := HeadSymbol(sexpr)
@@ -1579,9 +1611,9 @@ var AnalyzerUserArity = &Analyzer{
 			}
 			// A qualified head (a:scale) names the same definition as its
 			// bare name; the message keeps the spelling the user wrote.
-			name := head
+			name, qualifier := head, ""
 			if i := strings.LastIndexByte(head, ':'); i > 0 && i < len(head)-1 {
-				name = head[i+1:]
+				name, qualifier = head[i+1:], head[:i]
 			}
 			var sym *analysis.Symbol
 			switch target := refAt[loc.Pos]; {
@@ -1595,9 +1627,16 @@ var AnalyzerUserArity = &Analyzer{
 				// Unresolved, or resolved to an imported External copy.
 				// An External target must be the import of that very
 				// definition, not a same-named one from another file.
+				// A qualified head names its package outright: use the
+				// file's definition only if it is in that package (a host
+				// package such as statedb may define the same name), and
+				// no local binding can shadow pkg:name.
 				defs := defsByName[name]
-				if len(defs) == 1 && !locallyShadowed[name] &&
-					(target == nil || target.Package == defs[0].Package) {
+				if len(defs) != 1 || (target != nil && target.Package != defs[0].Package) {
+					break
+				}
+				if qualifier != "" && qualifier == defs[0].Package ||
+					qualifier == "" && !locallyShadowed[name] {
 					sym = defs[0]
 				}
 			}

@@ -3679,6 +3679,14 @@ func TestUserArity_CallsNotResolvedToLocalDef(t *testing.T) {
 	}
 }
 
+// A qualified call to another package (here one the host registers, which
+// analysis cannot see) is not checked against this file's same-named defun,
+// and a quoted list that looks like a call is data.
+func TestUserArity_Negative_OtherPackageAndQuoted(t *testing.T) {
+	source := "(in-package 'app)\n(defun put (k) k)\n(statedb:put 1 2)\n(def table '((put 1 2 3)))\n(put 1)"
+	assertNoDiags(t, lintCheckSemantic(t, AnalyzerUserArity, source))
+}
+
 func TestUserArity_Negative_Variadic(t *testing.T) {
 	source := "(defun my-list (&rest items) items)\n(my-list 1 2 3 4 5)"
 	diags := lintCheckSemantic(t, AnalyzerUserArity, source)
