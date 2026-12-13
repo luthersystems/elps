@@ -1834,6 +1834,8 @@ func markQuotedLists(v *lisp.LVal, in bool, defs map[string]*analysis.Symbol, ou
 // defines more than once, where the name alone cannot pick a signature. A
 // sentinel rather than a count keeps the map's values one pointer wide: the
 // map is this analyzer's main allocation beyond what the arity checks share.
+//
+//elpsvet:allow an empty Symbol compared by identity only; it holds no LVal and is never read or changed
 var ambiguousDef = &analysis.Symbol{}
 
 // posSymbol is a reference's byte offset and the symbol it resolved to.
