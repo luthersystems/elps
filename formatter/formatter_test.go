@@ -588,6 +588,16 @@ func TestPrefixUnbound(t *testing.T) {
 			input:    "#^(x y)",
 			expected: "#^(x y)\n",
 		},
+		{
+			name:     "inline shorthand with a closing bracket on its own line",
+			input:    "(map 'list (lisp:expr (+ % 1 ; add\n)) xs)",
+			expected: "(map 'list #^(+ % 1 ; add\n                ) xs)\n",
+		},
+		{
+			name:     "blank line before closing bracket",
+			input:    "(f\n  #^(+ % 1\n\n))",
+			expected: "(f\n  #^(+ % 1\n       ))\n",
+		},
 	})
 }
 
