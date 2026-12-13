@@ -1557,9 +1557,9 @@ var AnalyzerUserArity = &Analyzer{
 		// Analysis does not resolve every call to the local definition: a
 		// call through use-package can stay unresolved or resolve to the
 		// imported External copy. For those the check falls back to the
-		// name, as it did before calls were resolved, but only when the
-		// file defines that name once, so the fallback can never pick the
-		// wrong package's signature.
+		// name, but only when the file defines that name once and the
+		// call's package can see it (visibleIn), so it never applies one
+		// package's signature to another package's function.
 		defsByName := make(map[string][]*analysis.Symbol)
 		// Names also bound locally (let, lambda params, ...) are skipped by
 		// the fallback: an unresolved call may mean the local binding.
@@ -1579,25 +1579,16 @@ var AnalyzerUserArity = &Analyzer{
 		// Analysis records no reference there, so without this the name
 		// fallback would check '((put 1 2 3)) against put's signature.
 		quoted := make(map[*lisp.LVal]bool)
-		var markQuoted func(v *lisp.LVal, in bool)
-		markQuoted = func(v *lisp.LVal, in bool) {
-			if v == nil || v.Type != lisp.LSExpr {
-				return
-			}
-			in = in || v.IsQuoted() ||
-				(len(v.Cells) > 0 && v.Cells[0].IsSymbol("quote"))
-			if in {
-				quoted[v] = true
-			}
-			for _, c := range v.Cells {
-				markQuoted(c, in)
-			}
-		}
 		for _, e := range pass.Exprs {
-			markQuoted(e, false)
+			markQuotedLists(e, false, quoted)
 		}
 
-		WalkSExprs(pass.Exprs, func(sexpr *lisp.LVal, depth int) {
+		// The package each top-level form runs in, and the packages each
+		// package uses, so the name fallback only reaches a definition
+		// the call can actually see.
+		pkg := "user"
+		uses := make(map[string]map[string]bool)
+		check := func(sexpr *lisp.LVal, depth int) {
 			if skipNodes[sexpr] || quoted[sexpr] {
 				return
 			}
@@ -1636,7 +1627,7 @@ var AnalyzerUserArity = &Analyzer{
 					break
 				}
 				if qualifier != "" && qualifier == defs[0].Package ||
-					qualifier == "" && !locallyShadowed[name] {
+					qualifier == "" && !locallyShadowed[name] && visibleIn(pkg, defs[0].Package, uses) {
 					sym = defs[0]
 				}
 			}
@@ -1666,9 +1657,72 @@ var AnalyzerUserArity = &Analyzer{
 					Related: relatedFromSource(sym.Source, "defined here"),
 				})
 			}
-		})
+		}
+		for _, e := range pass.Exprs {
+			if e != nil && e.Type == lisp.LSExpr && len(e.Cells) == 2 {
+				name := packageNameArg(e.Cells[1])
+				switch unqualifiedLispName(HeadSymbol(e)) {
+				case "in-package":
+					pkg = name // "" when the switch is dynamic: package unknown
+				case "use-package":
+					if uses[pkg] == nil {
+						uses[pkg] = make(map[string]bool)
+					}
+					uses[pkg][name] = true
+				}
+			}
+			WalkSExprs([]*lisp.LVal{e}, check)
+		}
 		return nil
 	},
+}
+
+// visibleIn reports whether an unqualified call in package pkg reaches the
+// definition in package def: pkg is def, or pkg uses def and no other
+// package (besides lisp and user) that could supply the same name.
+func visibleIn(pkg, def string, uses map[string]map[string]bool) bool {
+	if pkg == "" {
+		return false
+	}
+	if pkg == def {
+		return true
+	}
+	if !uses[pkg][def] {
+		return false
+	}
+	for other := range uses[pkg] {
+		if other != def && other != "lisp" && other != "user" {
+			return false
+		}
+	}
+	return true
+}
+
+// markQuotedLists marks every list that is quoted or sits inside a quoted
+// form, so user-arity never reads data as a call. A quote may be the
+// reader's flag on an LSExpr, an LQuote node (a quote of a quote), or a
+// (quote ...) form, so the walk descends through all three.
+func markQuotedLists(v *lisp.LVal, in bool, out map[*lisp.LVal]bool) {
+	if v == nil {
+		return
+	}
+	switch v.Type {
+	case lisp.LSExpr:
+		in = in || v.IsQuoted() ||
+			(len(v.Cells) > 0 && (v.Cells[0].IsSymbol("quote") || v.Cells[0].IsSymbol("lisp:quote")))
+		if in {
+			out[v] = true
+		}
+		for _, c := range v.Cells {
+			markQuotedLists(c, in, out)
+		}
+	case lisp.LQuote:
+		for _, c := range v.Cells {
+			markQuotedLists(c, true, out)
+		}
+	default:
+		// Atoms and runtime-only values hold no source lists.
+	}
 }
 
 // sourceString formats a token.Location for use in diagnostic notes.
