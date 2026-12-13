@@ -3569,8 +3569,8 @@ func appendGrow(cells, vals []*LVal, limit int) []*LVal {
 // element.
 // That is safe because the target's spare capacity is not reachable from any
 // other value: every producer of a view (slice, cdr, rest) clamps what it
-// hands out, and every non-mutating append clamps what it reads, so nothing
-// else can be looking at the bytes past vec's length.
+// hands out, and every non-mutating append returns fresh storage of exact
+// length, so nothing else can be looking at the bytes past vec's length.
 //
 // The caller who reaches for append! has already said they want mutation.
 // The bug in #373 was mutation nobody asked for.
@@ -3683,77 +3683,31 @@ func appendValues(env *LEnv, spec seqSpec, seq *LVal, vals []*LVal) *LVal {
 	if lerr := env.checkAlloc(len(cells) + len(vals)); lerr.IsError() {
 		return lerr
 	}
+	// The result never shares storage with seq, even when vals is empty:
+	// append is the non-mutating constructor, and a shared backing array
+	// let one append rewrite a value an earlier append had already handed
+	// back (issue #373; append! is the in-place accumulator).  Cells.Append
+	// copies both halves into one slice of exact length.  Growing with Go's
+	// append instead over-allocated by up to 2x, and the vector only ever
+	// used len of it, so repeated (set 'v (append 'vector v x)) paid for
+	// that slack on every call.  Building a vector that way is still
+	// quadratic; that cost is the point of #373.
 	switch spec.kind {
 	case SeqList:
-		// The Cells of the returned list must not intersect with seqCells(seq)
-		// (in regards to slice memory regions, not referenced LVals).  This is
-		// particularly relevent if seq is a vector.  This makes the following
-		// code more verbose.
-		list := make([]*LVal, 0, len(cells)+len(vals))
-		list = append(list, cells...)
-		list = append(list, vals...)
-		return QExpr(list)
+		return Cells(cells).Append(vals...).List()
 	case SeqVector:
-		// The input is clamped so this append can never write into seq's
-		// spare capacity (issue #373).
-		//
-		// This reverses a deliberate old decision.  The comment here used to
-		// say the result "may intersect with seqCells(seq) when chaining
-		// calls to ``append'' so that vectors may be used in a manner akin
-		// to go slices", and array_test.go pinned that as intended: after
-		//
-		//	(set 'v123 (append 'vector v12 3))
-		//	(set 'v1234 (append 'vector v123 4))
-		//	(set 'v1235 (append 'vector v123 5))
-		//
-		// v1234 read (vector 1 2 3 5) -- the second append had overwritten
-		// the first one's result through their shared backing array.  The
-		// value that changed was one `append` had already handed back and
-		// promised not to touch, so no caller could have defended against
-		// it.  `append` is the non-mutating constructor; its docstring says
-		// so.  Sharing that can rewrite an already-returned value is not a
-		// contract anyone can use correctly, so it is gone.
-		//
-		// The cost is real and is the point: an append that could previously
-		// grow into spare capacity now reallocates and copies, so building a
-		// vector with repeated (set 'v (append 'vector v x)) is quadratic.
-		// `append!` is the in-place accumulator and keeps its amortised
-		// growth -- the docs now say to reach for it.
-		//
-		// The clamp is NOT sufficient on its own when seq is sealed, and the
-		// gap is narrow enough to be worth writing down.  `values` is &rest,
-		// so `(append 'vector lit)` with no values appends nothing:
-		// append(clampCap(cells)) then returns the input slice unchanged and
-		// Array wraps the SEALED literal's own backing in a fresh, UNSEALED
-		// vector -- a mutable window onto the shared program, which is the
-		// substrate#378 class arriving through the one input the clamp does
-		// not reallocate.  So the seal is answered where the seal is: a
-		// sealed, non-empty input raises the catchable modify-literal-error
-		// condition (issue #378; this site used to copy-on-write silently),
-		// and the remedy is (append 'vector (copy lit) ...).
-		//
-		// The empty case falls through deliberately (see CondModifyLiteral):
-		// cdr, rest and friends return the shared sealed empty list, so
-		// erroring on it would make (append 'vector (rest xs) v) fail only
-		// for short xs.  An empty sealed input is safe on the ordinary path
-		// below: clampCap leaves it zero-capacity, so the append reallocates
-		// and no window onto sealed storage can survive into the result.
+		// A copy would make appending to a sealed literal safe, but the
+		// caller likely meant to mutate the program's literal, so a sealed,
+		// non-empty input raises the catchable modify-literal-error instead
+		// (issue #378); the remedy is (append 'vector (copy lit) ...).  The
+		// empty case is allowed on purpose: cdr, rest and friends return the
+		// shared sealed empty list, so erroring on it would make
+		// (append 'vector (rest xs) v) fail only for short xs (see
+		// CondModifyLiteral).
 		if seq.sealed && len(cells) > 0 {
 			return errModifyLiteral(env)
 		}
-		// Appending zero values never reallocates, even at cap == len.
-		// append promises independent storage for mutable inputs too.
-		if len(vals) == 0 {
-			return Vector(Cells(cells).Clone())
-		}
-		// For nonempty vals, clampCap makes this append non-aliasing: it returns a
-		// three-index reslice whose cap equals its len, so append cannot
-		// write into seq's backing and must reallocate.  That is the whole
-		// content of the issue #373 fix.  elpsvet's alias rule does not
-		// follow the capacity through the helper call, so the proof is
-		// recorded here rather than the rule weakened.
-		//elps:mutates appends into a cap==len reslice (clampCap), which forces a reallocation; seq's backing is unreachable from the result
-		return Vector(append(clampCap(cells), vals...))
+		return Cells(cells).Append(vals...).Vector()
 	default:
 		return env.Errorf("type specifier is invalid: %v", spec)
 	}
