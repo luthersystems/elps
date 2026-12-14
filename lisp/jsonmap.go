@@ -48,6 +48,15 @@ func (m jsonMap) Get(k *LVal) (*LVal, bool) {
 	return jsonMapLVal(x), true
 }
 
+// getString is Get for a string or symbol key given as its spelling.
+func (m jsonMap) getString(k string) (*LVal, bool) {
+	x, ok := m[k]
+	if !ok {
+		return Nil(), false
+	}
+	return jsonMapLVal(x), true
+}
+
 // Del does nothing for an int key, for the reason Get reports one absent:
 // the key cannot be present, and the stock sortedmap does nothing for an
 // absent int.

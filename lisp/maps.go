@@ -889,7 +889,14 @@ func (md *MapData) getString(k string) (*LVal, bool) {
 	if md == nil || md.mapBacking == nil {
 		return nil, false
 	}
-	if m, ok := md.mapBacking.(sortedmap); ok {
+	switch m := md.mapBacking.(type) {
+	case sortedmap:
+		return m.getString(k)
+	case jsonMap:
+		// A map decoded from JSON is the common document a path query
+		// walks, and Get would build a String value per field read only
+		// to take its spelling back out.  getString reads by the
+		// spelling directly, with Get's answers.
 		return m.getString(k)
 	}
 	return md.mapBacking.Get(String(k))
