@@ -121,6 +121,29 @@ func (md *MapData) Set(key, val *LVal) *LVal {
 	return md.mapBacking.Set(key, val)
 }
 
+// setString is Set for a string key given as its spelling.  The stock
+// backing stores only the spelling, so building a String value to carry it
+// was a 96-byte allocation per write that the map dropped at once; decoding
+// typed JSON spent a third of its bytes on those keys.  A custom backing
+// (NewMapData) still receives a String key through Set.
+func (md *MapData) setString(k string, val *LVal) *LVal {
+	if md == nil || md.mapBacking == nil {
+		return Errorf("sorted-map has no backing implementation")
+	}
+	if m, ok := md.mapBacking.(sortedmap); ok {
+		m.setString(k, val)
+		return Nil()
+	}
+	return md.mapBacking.Set(String(k), val)
+}
+
+// setString is the LString arm of Set, given the spelling.
+func (m sortedmap) setString(k string, val *LVal) {
+	m.discardPending(k)
+	m.m[k] = val
+	m.deltype(k)
+}
+
 // Del removes an entry.  A map with no backing holds none to remove.
 func (md *MapData) Del(key *LVal) *LVal {
 	if md == nil || md.mapBacking == nil {
@@ -471,9 +494,7 @@ func (m sortedmap) Del(key *LVal) *LVal {
 func (m sortedmap) Set(key, val *LVal) *LVal {
 	switch key.Type {
 	case LString:
-		m.discardPending(key.Str)
-		m.m[key.Str] = val
-		m.deltype(key.Str)
+		m.setString(key.Str, val)
 		return Nil()
 	case LSymbol:
 		m.discardPending(key.Str)

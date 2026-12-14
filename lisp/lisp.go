@@ -1684,7 +1684,10 @@ func (v *LVal) MapSetLVal(k *LVal, val *LVal) *LVal {
 
 // MapSetString is MapSetLVal with a string key.
 func (v *LVal) MapSetString(k string, val *LVal) *LVal {
-	return v.MapSetLVal(String(k), val)
+	if v.Type != LSortMap {
+		return Errorf("not sorted-map: %v", v.Type)
+	}
+	return v.Map().setString(k, val)
 }
 
 // MapSet sets k to val in v.  MapSet returns an error if v.Type is not
@@ -1703,7 +1706,7 @@ func (v *LVal) MapSet(k any, val *LVal) *LVal {
 	case *LVal:
 		return v.Map().Set(k, val)
 	case string:
-		return v.Map().Set(String(k), val)
+		return v.Map().setString(k, val)
 	// numerics unsupported
 	default:
 		return Errorf("invalid key type: %T", k)
