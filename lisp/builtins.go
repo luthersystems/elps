@@ -2480,7 +2480,13 @@ func concatString(env *LEnv, rest []*LVal) *LVal {
 	if lerr := env.checkAlloc(size); lerr.IsError() {
 		return lerr
 	}
-	buf := bytes.NewBuffer(make([]byte, 0, size))
+	// A strings.Builder grown to the exact size hands its storage to the
+	// result string.  bytes.Buffer.String copied the whole result a second
+	// time, which was a third of the builtin's time on a 4 KiB result.  The
+	// builder copies each input as it writes, so a mutable bytes argument
+	// changed later does not reach the result.
+	var buf strings.Builder
+	buf.Grow(size)
 	for _, v := range rest {
 		switch v.Type {
 		case LBytes:
