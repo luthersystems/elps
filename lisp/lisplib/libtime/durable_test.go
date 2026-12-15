@@ -57,6 +57,36 @@ func TestDurableTimeCodecs(t *testing.T) {
 	require.Equal(t, 90*time.Second, gotDur)
 }
 
+func TestDurableTimeCodecUTCYearRange(t *testing.T) {
+	t.Parallel()
+	env := timeTestEnv(t)
+	reg, err := libjson.NewFrozenDurableRegistry(libtime.DurableTimeCodec)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		stamp   string
+		wantErr string
+	}{
+		{"0000-01-01T00:00:00+01:00", "elps:time: time has UTC year -1, outside of 0 to 9999"},
+		{"0000-01-01T01:00:00+01:00", ""},
+		{"9999-12-31T18:59:59-05:00", ""},
+		{"9999-12-31T23:59:59-05:00", "elps:time: time has UTC year 10000, outside of 0 to 9999"},
+	} {
+		t.Run(tc.stamp, func(t *testing.T) {
+			v := env.LoadString("test", `(time:parse-rfc3339 "`+tc.stamp+`")`)
+			require.NoError(t, lisp.GoError(v))
+			b, err := libjson.DumpDurable(env, v, reg)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr, "dumped %s", b)
+				return
+			}
+			require.NoError(t, err)
+			got, err := libjson.LoadDurable(env, b, reg)
+			require.NoError(t, err)
+			require.True(t, lisp.True(got.Equal(v)))
+		})
+	}
+}
+
 // TestNewDurableTimeCodecNamesErrors pins that a codec from
 // NewDurableTimeCodec or NewDurableDurationCodec names its own name in its
 // errors, has the Fingerprint of the WithName copy, and saves the same
