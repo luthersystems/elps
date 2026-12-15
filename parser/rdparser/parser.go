@@ -258,6 +258,7 @@ func (p *Parser) ParseLiteralIntOctal() *lisp.LVal {
 		return p.errorf("parse-error", "unexpected token: %v", p.PeekType())
 	}
 	macroText := p.TokenText()
+	macroLoc := p.Location()
 	if !p.Accept(token.INT_OCTAL) {
 		if p.Accept(token.ERROR, token.INVALID) {
 			return p.scanError("invalid-octal-literal")
@@ -269,7 +270,7 @@ func (p *Parser) ParseLiteralIntOctal() *lisp.LVal {
 	if err != nil {
 		return p.errorf("integer-overflow-error", "octal literal overflows int: %v", text)
 	}
-	v := p.Int(int(x))
+	v := p.tokenLValFrom(lisp.Int(int(x)), macroLoc)
 	if m := fmtraw.Meta(v); p.preserveFormat && m != nil {
 		m.OriginalText = macroText + text
 	}
@@ -281,6 +282,7 @@ func (p *Parser) ParseLiteralIntHex() *lisp.LVal {
 		return p.errorf("parse-error", "unexpected token: %v", p.PeekType())
 	}
 	macroText := p.TokenText()
+	macroLoc := p.Location()
 	if !p.Accept(token.INT_HEX) {
 		if p.Accept(token.ERROR, token.INVALID) {
 			return p.scanError("invalid-hex-literal")
@@ -292,7 +294,7 @@ func (p *Parser) ParseLiteralIntHex() *lisp.LVal {
 	if err != nil {
 		return p.errorf("integer-overflow-error", "hex literal overflows int: %v", text)
 	}
-	v := p.Int(int(x))
+	v := p.tokenLValFrom(lisp.Int(int(x)), macroLoc)
 	if m := fmtraw.Meta(v); p.preserveFormat && m != nil {
 		m.OriginalText = macroText + text
 	}
@@ -663,12 +665,10 @@ func (p *Parser) applyPrefixNewlines(v *lisp.LVal, newlines int, spaces int) {
 			m.BlankLinesBefore = n - 1
 		}
 	} else {
-		if newlines >= 1 {
-			m.NewlineBefore = true
-		}
-		if newlines > 1 {
-			m.BlankLinesBefore = newlines - 1
-		}
+		// Clear any newlines tokenLVal took from the operand's closing
+		// bracket, even when the prefix starts on the same line.
+		m.NewlineBefore = newlines > 0
+		m.BlankLinesBefore = max(0, newlines-1)
 	}
 	m.PrecedingSpaces = spaces
 }
@@ -1043,6 +1043,11 @@ func (p *Parser) QExpr(cells []*lisp.LVal) *lisp.LVal {
 }
 
 func (p *Parser) tokenLVal(v *lisp.LVal) *lisp.LVal {
+	return p.tokenLValFrom(v, nil)
+}
+
+// tokenLValFrom includes the optional #x or #o prefix in the value's span.
+func (p *Parser) tokenLValFrom(v *lisp.LVal, prefix *token.Location) *lisp.LVal {
 	// The parser owns the current token's Location, so it mutates the
 	// end-position fields through its own reference before handing the same
 	// reference to the LVal.  Callers that need to fix up positions after
@@ -1059,10 +1064,12 @@ func (p *Parser) tokenLVal(v *lisp.LVal) *lisp.LVal {
 	// the shape it was written, could not have caught anything either, because
 	// Location() dereferenced p.src.Token one line above it (elps#430).
 	if loc != nil {
-		endLine, endCol, endPos := token.TokenEnd(p.src.Token)
-		loc.EndLine = endLine
-		loc.EndCol = endCol
-		loc.EndPos = endPos
+		loc.EndLine, loc.EndCol, loc.EndPos = token.TokenEnd(p.src.Token)
+		if prefix != nil {
+			// Keep the digit token's own start for the parser cursor.
+			prefix.EndLine, prefix.EndCol, prefix.EndPos = loc.EndLine, loc.EndCol, loc.EndPos
+			loc = prefix
+		}
 	}
 	// Record the exact object handed to the node.  Prefix forms fix their
 	// result up afterwards and cannot read the pointer back out of the LVal

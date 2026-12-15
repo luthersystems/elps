@@ -186,6 +186,29 @@ func TestEndPos_Int(t *testing.T) {
 	assert.Equal(t, 3, mustSourceLoc(v).EndCol) // "42" is 2 chars, end col is 3
 }
 
+func TestRadixLiteralSpan(t *testing.T) {
+	for _, literal := range []string{"#x2a", "#X2A", "#o52", "#O52", "'#x2a"} {
+		t.Run(literal, func(t *testing.T) {
+			src := "\n  " + literal
+			for _, newParser := range []func(*token.Scanner) *Parser{New, NewFormatting} {
+				p := newParser(token.NewScannerString("test", src))
+				n, err := p.Parse()
+				require.NoError(t, err)
+				assert.Equal(t, 42, n.Int)
+				loc := mustSourceLoc(n)
+				assert.Equal(t, literal, src[loc.Pos:loc.EndPos])
+				assert.Equal(t, 2, loc.Line)
+				assert.Equal(t, 3, loc.Col)
+				assert.Equal(t, 3+len(literal), loc.EndCol)
+
+				// The cursor still points to the digits, even under a quote.
+				digits := p.Location()
+				assert.Equal(t, p.TokenText(), src[digits.Pos:digits.EndPos])
+			}
+		})
+	}
+}
+
 func TestEndPos_String(t *testing.T) {
 	v := parseOne(t, `"hello"`)
 	assert.Equal(t, 1, mustSourceLoc(v).EndLine)
