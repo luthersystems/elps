@@ -5,13 +5,20 @@ import (
 	"sort"
 )
 
+type lazyTable[T any] struct{ values []T }
+
+func (t *lazyTable[T]) get(i int) T    { return t.values[i] }
+func (t *lazyTable[T]) set(i int, v T) { t.values[i] = v }
+func (t *lazyTable[T]) slot(i int) *T  { return &t.values[i] }
+func (t *lazyTable[T]) page(int) []T   { return t.values }
+
 type Package struct {
 	symbols              map[string]int
 	funNames, symbolDocs map[string]string
 	externals            []string
 	base                 *packageBase
 	Name                 string
-	baseValues           []int
+	baseValues           *lazyTable[int]
 	slots                *slotOverlay
 }
 
@@ -31,7 +38,10 @@ type packageBase struct {
 
 type embedded struct{ *Package }
 
-type unrelated struct{ externals []string }
+type unrelated struct {
+	externals  []string
+	baseValues lazyTable[int]
+}
 
 func bad(p *Package, b *packageBase, e embedded) {
 	p.symbols = nil                                               // want "package table write outside the write gate"
@@ -63,13 +73,19 @@ func bad(p *Package, b *packageBase, e embedded) {
 	bindings[0] = 0             // want "package table write outside the write gate"
 	_ = &b.index                // want "package table write outside the write gate"
 	p.base = nil                // want "package table write outside the write gate"
-	p.baseValues[0] = 1         // want "package table write outside the write gate"
+	p.baseValues.set(0, 1)      // want "package table write outside the write gate"
+	p.baseValues.page(0)[0] = 1 // want "package table write outside the write gate"
+	*p.baseValues.slot(0) = 1   // want "package table write outside the write gate"
+	_ = e.baseValues.slot(0)    // want "package table write outside the write gate"
 	p.slots.funNames["f"] = "x" // want "package table write outside the write gate"
 	p.slots = &slotOverlay{}    // want "package table write outside the write gate"
 	p.slots.bindings = nil      // want "package table write outside the write gate"
 	*p = Package{}              // want "package table write outside the write gate"
 	*b = packageBase{}          // want "package table write outside the write gate"
 	e.externals = nil           // want "package table write outside the write gate"
+	values := p.baseValues
+	values.set(0, 1)                  // want "package table write outside the write gate"
+	(*lazyTable[int]).slot(values, 0) // want "package table write outside the write gate"
 	m := p.symbols
 	m["x"] = 3     // want "package table write outside the write gate"
 	delete(m, "x") // want "package table write outside the write gate"
@@ -85,6 +101,7 @@ func bad(p *Package, b *packageBase, e embedded) {
 func reads(p *Package, b *packageBase) {
 	_ = len(p.externals)
 	_ = p.symbols["x"]
+	_ = p.baseValues.get(0)
 	_ = b.index["x"]
 	x := p.externals[0]
 	x = "local"
@@ -94,13 +111,16 @@ func reads(p *Package, b *packageBase) {
 	out[0] = "private"
 	u := unrelated{}
 	u.externals = append(u.externals, "x")
+	u.baseValues.set(0, 1)
+	u.baseValues.page(0)[0] = 1
+	*u.baseValues.slot(0) = 1
 	p.Name = "name"
 	_ = Package{Name: "name"}
 }
 
 func NewPackage() *Package  { return &Package{symbols: make(map[string]int)} }
 func (p *Package) putName() { p.symbols["x"] = 1 }
-func (p *Package) putSlot() { p.baseValues[0] = 1; p.slotsForWrite().funNames["f"] = "x" }
+func (p *Package) putSlot() { *p.baseValues.slot(0) = 1; p.slotsForWrite().funNames["f"] = "x" }
 func (p *Package) slotsForWrite() *slotOverlay {
 	if p.slots == nil {
 		p.slots = &slotOverlay{}
@@ -118,8 +138,8 @@ type templatePlan struct{}
 func (templatePlan) instantiateEager(p *Package) { p.symbols = nil }
 func (templatePlan) instantiateLazy(p *Package)  { p.symbols = nil }
 func (p *Package) fillSymbol()                   { p.symbols["x"] = 1 }
-func (p *Package) fillBaseValue()                { p.baseValues[0] = 1 }
-func (p *Package) ensureBaseValues()             { p.baseValues = make([]int, 1) }
+func (p *Package) fillBaseValue()                { p.baseValues.set(0, 1) }
+func (p *Package) ensureBaseValues()             { p.baseValues = new(lazyTable[int]) }
 
 type templateCompiler struct{}
 
@@ -137,6 +157,7 @@ func (u unrelated) Export(p *Package) {
 type mirror Package
 
 func moreWrites(p *Package, m *mirror) {
+	(m.baseValues.set)(0, 1)                               // want "package table write outside the write gate"
 	m.symbols["x"] = 1                                     // want "package table write outside the write gate"
 	sort.Sort(sort.Reverse(sort.StringSlice(p.externals))) // want "package table write outside the write gate"
 	for _, p.externals[0] = range []string{"x"} {          // want "package table write outside the write gate"

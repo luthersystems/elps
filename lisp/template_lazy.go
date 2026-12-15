@@ -53,10 +53,8 @@ import (
 // no slot storage until their first fill or write. A shared shell or slab of
 // private slots would let one escaped package retain other packages' VM state.
 
-// lazyPending marks a sorted-map entry or a thawed package binding that has
-// not been materialized. It is never returned by an accessor: every direct
-// read of those tables is confined, by the elpslazyread analyzer, to the
-// functions that replace it.
+// lazyPending marks a sorted-map entry or package binding that still needs
+// materialization. The filling accessors replace it before a program can see it.
 var lazyPending = &LVal{Type: LInvalid, Str: "lazy-pending"} //elpsvet:allow identity-only marker never returned to a program; the elpslazyread rule confines every table read that could see it
 
 type lazyTask struct {
@@ -94,24 +92,33 @@ type lazyInstance struct {
 	count        int
 }
 
-// lazyTable is one of a VM's tables of materialized objects, indexed as the
-// plan's table of the same name is. It is cut into pages, and a page is
-// allocated when the VM first stores into it. A flat table cost every VM
-// one slot for each object of the plan, to allocate, to clear and to scan,
-// and a VM that serves one request reads a small part of a large plan
-// (luthersystems/elps#944). A slot the VM has not stored into reads as the
-// zero value, as it did in a flat table.
+// noCopy lets go vet flag copies of a table, including its enclosing struct.
+type noCopy struct{}
+
+func (*noCopy) Lock()   {}
+func (*noCopy) Unlock() {}
+
+// lazyTable stores a VM's objects by plan index or package slot. Most
+// requests touch few pages of a large plan (luthersystems/elps#944).
+// Keep the first page's slice in the table. Only a second distinct page
+// needs a page list sized for the whole plan.
+//
+// Do not copy a lazyTable by value. While it holds one page, pages points
+// into one, so a copy would still read the original table's slice header.
 type lazyTable[T any] struct {
+	_     noCopy
 	pages [][]T
-	// one is the page list of a table of one page, so that a small plan
-	// allocates no list.
-	one  [1][]T
-	n    int
-	bits uint8
+	// When pages does not point here, one can hold a spare package page.
+	// Keeping it here avoids another slice header in every VM table.
+	one       [1][]T
+	n         int
+	firstSlot int // slot at pages[0][0], zero once the full list exists
+	bits      uint8
+	pairPages bool
 }
 
-// The page sizes of the lazy tables, as shifts, by the size of a slot: one,
-// two and three words. Each page is 512 bytes or less. Go keeps the pointer
+// The VM object tables have one, two or three words per slot. These
+// shifts keep their pages at 512 bytes or less. Go keeps the pointer
 // map of a larger object in a header that pushes a power-of-two page into
 // the next size class, about one eighth more memory. Larger pages also lose
 // more when a VM's reads are spread over the plan.
@@ -121,38 +128,88 @@ const (
 	lazyPageBits3 = 4
 )
 
-// init sizes the table for n slots. It takes the table in place because
-// pages can point into the table itself.
+// init sizes the table for n slots. An untouched table needs no storage.
 func (t *lazyTable[T]) init(n int, bits uint8) {
 	t.n, t.bits = n, bits
-	switch pages := (n + 1<<bits - 1) >> bits; pages {
-	case 0:
-	case 1:
-		t.pages = t.one[:]
-	default:
-		t.pages = make([][]T, pages)
-	}
 }
 
+// Eager and small packages have all their slots in one array. Use the
+// full index as the offset so they never need a second page.
+func (t *lazyTable[T]) initFlat(values []T) {
+	t.init(len(values), bits.UintSize-1)
+	t.one[0] = values
+	t.pages = t.one[:]
+}
+
+func (t *lazyTable[T]) page(i int) []T {
+	// Store the first slot so Package.slotValue can index a single
+	// page with one subtraction and stay within Go's inlining budget.
+	p := (i - t.firstSlot) >> t.bits
+	if uint(p) >= uint(len(t.pages)) {
+		return nil
+	}
+	return t.pages[p]
+}
+
+// A missing page only means zero inside the table. Check before looking
+// up the page so a bad plan index cannot read as an unbuilt object.
 func (t *lazyTable[T]) get(i int) T {
-	if page := t.pages[i>>t.bits]; page != nil {
+	if uint(i) >= uint(t.n) {
+		panic("lazy table index out of range")
+	}
+	if page := t.page(i); page != nil {
 		return page[i&(1<<t.bits-1)]
 	}
 	var zero T
 	return zero
 }
 
-// slot returns the address of slot i for a caller that stores into it when
-// it is empty, so it allocates the page.
+// slot returns the address of slot i, allocating its page on first use.
 func (t *lazyTable[T]) slot(i int) *T {
-	page := t.pages[i>>t.bits]
+	// Reject bad indices before addPage can change the page list.
+	if uint(i) >= uint(t.n) {
+		panic("lazy table index out of range")
+	}
+	page := t.page(i)
 	if page == nil {
-		// The last page holds only the slots the plan has, so a small plan
-		// pays for no more slots than a flat table had.
-		page = make([]T, min(1<<t.bits, t.n-i&^(1<<t.bits-1)))
-		t.pages[i>>t.bits] = page
+		page = t.addPage(i)
 	}
 	return &page[i&(1<<t.bits-1)]
+}
+
+func (t *lazyTable[T]) addPage(i int) []T {
+	size := 1 << t.bits
+	start := i &^ (size - 1)
+	switch len(t.pages) {
+	case 0:
+		t.firstSlot = start
+		t.pages = t.one[:]
+	case 1:
+		// The first page can be anywhere in the plan. Keep its slots
+		// at the same addresses when the VM needs a second page.
+		t.pages = make([][]T, (t.n+size-1)>>t.bits)
+		t.pages[t.firstSlot>>t.bits] = t.one[0]
+		t.one[0] = nil
+		t.firstSlot = 0
+	}
+	n := min(size, t.n-start)
+	var page []T
+	switch {
+	case t.one[0] != nil:
+		// The package supplies the first page with the table. After
+		// promotion a spare can serve any page, including the short last one.
+		page = t.one[0][:n:n]
+		t.one[0] = nil
+	case t.pairPages && len(t.pages) > 2:
+		// Scattered reads rarely hit adjacent pages. Save the second
+		// half for the next page the VM actually touches.
+		pair := make([]T, 2*size)
+		page, t.one[0] = pair[:n:n], pair[size:]
+	default:
+		page = make([]T, n)
+	}
+	t.pages[(start-t.firstSlot)>>t.bits] = page
+	return page
 }
 
 func (t *lazyTable[T]) set(i int, v T) { *t.slot(i) = v }

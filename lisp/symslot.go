@@ -103,13 +103,14 @@ func (c *symSlotCache) grow() {
 // that the shift keeps.
 func (c *symSlotCache) entry(k *LVal) *symSlotEntry {
 	h := uint64(uintptr(unsafe.Pointer(k))) * 0x9E3779B97F4A7C15 //nolint:gosec // G103: the address is only hashed into a table index; the entry keeps k alive
-	return &c.entries[h>>c.shift]
+	// The cache always has at least two entries. The mask lets the
+	// compiler omit a check for shifts of 64 or more on every hit.
+	return &c.entries[h>>(c.shift&63)]
 }
 
-// packageSlotGet is the package lookup of a sealed symbol k in pkg, which
-// has a base.  It returns what pkg.get(k) returns.
-func (rt *Runtime) packageSlotGet(pkg *Package, k *LVal) *LVal {
-	b := pkg.base
+// Keep cache creation, name lookup and growth here so the cache hit and
+// the private slot read both inline into packageGet.
+func (rt *Runtime) packageSlotMiss(pkg *Package, k *LVal, e *symSlotEntry) *LVal {
 	c := rt.symSlots
 	if c == nil {
 		if rt.symSlotLookups < symSlotWarmup {
@@ -118,13 +119,9 @@ func (rt *Runtime) packageSlotGet(pkg *Package, k *LVal) *LVal {
 		}
 		c = newSymSlotCache()
 		rt.symSlots = c
+		e = c.entry(k)
 	}
-	e := c.entry(k)
-	if e.sym == k && e.base == b {
-		v := pkg.baseValue(e.slot)
-		checkSymSlot(pkg, k, v)
-		return v
-	}
+	b := pkg.base
 	i, ok := b.index.Lookup(k.Str)
 	if !ok {
 		// A name this VM bound after it was minted lives in the overlay,
@@ -146,7 +143,7 @@ func (rt *Runtime) packageSlotGet(pkg *Package, k *LVal) *LVal {
 		}
 	}
 	*e = symSlotEntry{sym: k, base: b, slot: i}
-	v := pkg.baseValue(i)
+	v := pkg.baseValue(i).resolve()
 	checkSymSlot(pkg, k, v)
 	return v
 }
