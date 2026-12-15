@@ -986,6 +986,21 @@ func TestMinify_PreservedBindingCollisionExecutionEquivalence(t *testing.T) {
 	}
 }
 
+func TestMinify_DotimesResultExecutionEquivalence(t *testing.T) {
+	src := []byte(`(let ((total 0))
+  (debug-print (dotimes (i 4 (list i total))
+                 (set! total (+ total i)))))`)
+	original, err := evalDebugOutput(t, src)
+	require.NoError(t, err)
+	require.Equal(t, "'(4 6)\n", original)
+
+	out, _, err := MinifySource(src, "dotimes.lisp", nil)
+	require.NoError(t, err)
+	minified, err := evalDebugOutput(t, out)
+	require.NoError(t, err, "minified source: %s", out)
+	assert.Equal(t, original, minified)
+}
+
 func TestMinify_ComputedSetTargetExecutionEquivalence(t *testing.T) {
 	for _, target := range []string{"target", "(identity target)"} {
 		t.Run(target, func(t *testing.T) {

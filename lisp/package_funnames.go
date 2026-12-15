@@ -53,12 +53,7 @@ func (pkg *Package) FunNamesByFID() (map[string]string, int) {
 	}
 	if pkg.base != nil {
 		for name, i := range pkg.base.index.Unordered() {
-			v := pkg.slotValue(i)
-			if v == nil && pkg.lazy.inst != nil {
-				visit(name, pkg.lazy.peekFun(pkg.lazy.base.bindings[i].value))
-				continue
-			}
-			visit(name, funIdentity(v))
+			visit(name, pkg.slotIdentity(i))
 		}
 		for name, v := range pkg.slots.bound() {
 			visit(name, funIdentity(v))
@@ -67,8 +62,7 @@ func (pkg *Package) FunNamesByFID() (map[string]string, int) {
 	}
 	for name, v := range pkg.symbols {
 		if v == lazyPending {
-			i, _ := pkg.lazy.base.index.Lookup(name)
-			visit(name, pkg.lazy.peekFun(pkg.lazy.base.bindings[i].value))
+			visit(name, pkg.lazy.peekFun(pkg.pendingSymbolRef(name)))
 			continue
 		}
 		visit(name, funIdentity(v))
@@ -200,7 +194,8 @@ func (pkg *Package) bindingMatchesFID(name, fid string) bool {
 // allocates nothing.
 func (pkg *Package) namesOfFID(fid string) fidNameView {
 	if pkg.base != nil {
-		return fidIndex{over: pkg.slots.fids(), base: pkg.base.fidNames}.view(fid)
+		idx := fidIndex{over: pkg.slots.fids(), base: pkg.base.fidNames}
+		return idx.view(fid)
 	}
 	return pkg.settledFIDs().view(fid)
 }
@@ -726,8 +721,9 @@ func (idx *fidIndex) apply() {
 	idx.pending = idx.pending[:0]
 }
 
-// view returns a read-only view of fid's names.
-func (idx fidIndex) view(fid string) fidNameView {
+// view reads only the overlay and base. Pass the index by pointer so a
+// lookup avoids copying the spare storage and pending write headers too.
+func (idx *fidIndex) view(fid string) fidNameView {
 	if entry, ok := idx.over[fid]; ok {
 		if entry.set != nil {
 			return fidNameView{set: entry.set}
@@ -863,39 +859,38 @@ func (pkg *Package) bindingIdentity(name string) functionIdentity {
 // bindingIsFun reports whether name is bound to the function whose data is
 // fd, reading a binding a lazy plan has not materialized from the plan.
 func (pkg *Package) bindingIsFun(name string, fd *funData) bool {
-	if pkg.base != nil {
-		i, ok := pkg.base.index.Lookup(name)
-		if !ok {
-			return sameFun(pkg.slots.bound()[name], fd)
-		}
-		if v := pkg.slotValue(i); v != nil || pkg.lazy.inst == nil {
+	if pkg.base == nil {
+		if v := pkg.symbols[name]; v != lazyPending {
 			return sameFun(v, fd)
 		}
-		return pkg.lazy.peekSameFun(pkg.lazy.base.bindings[i].value, fd)
+		return pkg.lazy.peekSameFun(pkg.pendingSymbolRef(name), fd)
 	}
-	v := pkg.symbols[name]
-	if v == lazyPending {
-		i, _ := pkg.lazy.base.index.Lookup(name)
-		return pkg.lazy.peekSameFun(pkg.lazy.base.bindings[i].value, fd)
+	i, ok := pkg.base.index.Lookup(name)
+	if !ok {
+		return sameFun(pkg.slots.bound()[name], fd)
 	}
-	return sameFun(v, fd)
+	if v := pkg.slotValue(i); v != nil {
+		return sameFun(v, fd)
+	}
+	// peekSameFun can check both shared and pending descriptors. A
+	// name lookup must not build a function just to compare identities.
+	return pkg.lazy.peekSameFun(pkg.unfilledRef(i), fd)
 }
 
 // slotIdentity reports the function identity of base slot i without
 // materializing it.
 func (pkg *Package) slotIdentity(i int) functionIdentity {
-	if v := pkg.slotValue(i); v != nil || pkg.lazy.inst == nil {
+	if v := pkg.slotValue(i); v != nil {
 		return funIdentity(v)
 	}
-	return pkg.lazy.peekFun(pkg.lazy.base.bindings[i].value)
+	return pkg.lazy.peekFun(pkg.unfilledRef(i))
 }
 
 // symbolIdentity reports the function identity of v, the private table's
 // binding of name, without materializing a pending binding.
 func (pkg *Package) symbolIdentity(name string, v *LVal) functionIdentity {
 	if v == lazyPending {
-		i, _ := pkg.lazy.base.index.Lookup(name)
-		return pkg.lazy.peekFun(pkg.lazy.base.bindings[i].value)
+		return pkg.lazy.peekFun(pkg.pendingSymbolRef(name))
 	}
 	return funIdentity(v)
 }

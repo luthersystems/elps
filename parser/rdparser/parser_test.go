@@ -8,11 +8,48 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/luthersystems/elps/internal/fmtraw"
 	"github.com/luthersystems/elps/lisp"
 	"github.com/luthersystems/elps/parser/token"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestParseChildBatches(t *testing.T) {
+	for _, pair := range []string{"()", "[]"} {
+		for _, n := range []int{0, 1, 7, 8, 9, 16, 17} {
+			var src strings.Builder
+			src.WriteByte(pair[0])
+			for i := range n {
+				fmt.Fprintf(&src, "%d ", i)
+			}
+			src.WriteByte(pair[1])
+			expr := parseOne(t, src.String())
+			require.Len(t, expr.Cells, n)
+			if n == 0 {
+				assert.Nil(t, expr.Cells)
+			}
+			for i, child := range expr.Cells {
+				assert.Equal(t, i, child.Int)
+				assert.True(t, child.IsSealed())
+			}
+			assert.Equal(t, src.Len(), mustSourceLoc(expr).EndPos)
+		}
+
+		// The first comment follows a full batch. The second follows a
+		// nested form still waiting in the next batch.
+		src := pair[:1] + "1 2 3 4 5 6 7 8 ; eight\n(foo) ; nine\n" + pair[1:]
+		expr, err := NewFormatting(token.NewScannerString("test", src)).Parse()
+		require.NoError(t, err)
+		require.Len(t, expr.Cells, 9)
+		for i, want := range []string{"; eight", "; nine"} {
+			meta := fmtraw.Meta(expr.Cells[7+i])
+			require.NotNil(t, meta)
+			require.NotNil(t, meta.TrailingComment)
+			assert.Equal(t, want, meta.TrailingComment.Text)
+		}
+	}
+}
 
 func TestComments(t *testing.T) {
 	tests := []struct {
@@ -147,6 +184,29 @@ func TestEndPos_Int(t *testing.T) {
 	v := parseOne(t, "42")
 	assert.Equal(t, 1, mustSourceLoc(v).EndLine)
 	assert.Equal(t, 3, mustSourceLoc(v).EndCol) // "42" is 2 chars, end col is 3
+}
+
+func TestRadixLiteralSpan(t *testing.T) {
+	for _, literal := range []string{"#x2a", "#X2A", "#o52", "#O52", "'#x2a"} {
+		t.Run(literal, func(t *testing.T) {
+			src := "\n  " + literal
+			for _, newParser := range []func(*token.Scanner) *Parser{New, NewFormatting} {
+				p := newParser(token.NewScannerString("test", src))
+				n, err := p.Parse()
+				require.NoError(t, err)
+				assert.Equal(t, 42, n.Int)
+				loc := mustSourceLoc(n)
+				assert.Equal(t, literal, src[loc.Pos:loc.EndPos])
+				assert.Equal(t, 2, loc.Line)
+				assert.Equal(t, 3, loc.Col)
+				assert.Equal(t, 3+len(literal), loc.EndCol)
+
+				// The cursor still points to the digits, even under a quote.
+				digits := p.Location()
+				assert.Equal(t, p.TokenText(), src[digits.Pos:digits.EndPos])
+			}
+		})
+	}
 }
 
 func TestEndPos_String(t *testing.T) {

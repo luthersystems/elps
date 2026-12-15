@@ -592,11 +592,23 @@ func (env *LEnv) get(k *LVal) *LVal {
 	if k.Str == FalseSymbol {
 		return singletonFalse
 	}
-	colonIdx := strings.IndexByte(k.Str, ':')
-	if colonIdx < 0 {
-		// No colon — simple unqualified symbol (common case, zero allocs).
-		return env.getSimple(k)
+	if colonIdx := strings.IndexByte(k.Str, ':'); colonIdx >= 0 {
+		return env.getQualified(k, colonIdx)
 	}
+	// Keep unqualified reads in this frame. Even a cached global must
+	// check for a local binding that shadows it on every evaluation.
+	for {
+		if v, ok := env.scope.get(k.Str); ok {
+			return v
+		}
+		if env.parent == nil {
+			return env.packageGet(k)
+		}
+		env = env.parent
+	}
+}
+
+func (env *LEnv) getQualified(k *LVal, colonIdx int) *LVal {
 	if colonIdx == 0 {
 		// keyword like :foo
 		return k
@@ -623,28 +635,22 @@ func (env *LEnv) get(k *LVal) *LVal {
 	return lerr
 }
 
-func (env *LEnv) getSimple(k *LVal) *LVal {
-	for {
-		if v, ok := env.scope.get(k.Str); ok {
-			return v
-		}
-		if env.parent != nil {
-			env = env.parent
-			continue
-		}
-		return env.packageGet(k)
-	}
-}
-
 // packageGet looks k up in the current package.  A sealed symbol in a package
 // with a template base goes through the VM's slot cache (symslot.go), which
 // returns what Package.get returns without hashing the name again.
 func (env *LEnv) packageGet(k *LVal) *LVal {
 	var lerr *LVal
-	if pkg := env.Runtime.Package; pkg.base != nil && k.sealed {
-		lerr = env.Runtime.packageSlotGet(pkg, k)
-	} else {
+	rt := env.Runtime
+	pkg := rt.Package
+	if pkg.base == nil || !k.sealed {
 		lerr = pkg.get(k)
+	} else if rt.symSlots == nil {
+		lerr = rt.packageSlotMiss(pkg, k, nil)
+	} else if e := rt.symSlots.entry(k); e.sym != k || e.base != pkg.base {
+		lerr = rt.packageSlotMiss(pkg, k, e)
+	} else {
+		lerr = pkg.baseValue(e.slot).resolve()
+		checkSymSlot(pkg, k, lerr)
 	}
 	if lerr.IsError() {
 		if err := env.ErrorAssociate(lerr); err != nil {

@@ -446,7 +446,9 @@ reg, err := libjson.NewFrozenDurableRegistry(HandleCodec, libtime.DurableTimeCod
 | `TransientNative` | A payload type that is never saved declares this no-op method, with a doc comment that says why. |
 
 elps declares `libtime.DurableTimeCodec` (`elps:time`: the instant in UTC,
-RFC 3339 with nanoseconds) and `libtime.DurableDurationCodec`
+RFC 3339 with nanoseconds; a save refuses a time whose UTC year is outside
+0000 to 9999, because RFC 3339 text cannot hold that year and the document
+could never load) and `libtime.DurableDurationCodec`
 (`elps:duration`: integer nanoseconds). `libregexp.DurableRegexpCodec`
 (`elps:regexp`) saves a compiled regexp as its pattern string. Its load
 compiles the pattern again and charges the compile as `regexp-compile` does:

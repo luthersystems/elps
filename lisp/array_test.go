@@ -71,7 +71,7 @@ func TestArray(t *testing.T) {
 			// was still aliased, and `append` is the non-mutating
 			// constructor by contract and by docstring.  Producers now
 			// clamp the capacity of every view they hand out and `append`
-			// clamps its input, so an append needing room reallocates.
+			// copies into fresh storage, so no append writes into v123.
 			// `append!` is the in-place accumulator and still grows in
 			// amortised O(1).
 			{"v1234", "(vector 1 2 3 4)", ""},

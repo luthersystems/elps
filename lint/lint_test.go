@@ -3647,6 +3647,65 @@ func TestUserArity_Negative_Correct(t *testing.T) {
 	assertNoDiags(t, diags)
 }
 
+func TestUserArity_SameNameInDifferentPackages(t *testing.T) {
+	const source = `(in-package 'metric)
+(defun scale (n) (* n 1000))
+(scale 2)
+(in-package 'custom)
+(defun scale (n factor) (* n factor))
+(scale 2 3)`
+	assertNoDiags(t, lintCheckSemantic(t, AnalyzerUserArity, source))
+
+	diags := lintCheckSemantic(t, AnalyzerUserArity, source+"\n(in-package 'metric)\n(scale 2 3)")
+	require.Len(t, diags, 1)
+	assertDiagOnLine(t, diags, 8, "scale accepts at most 1")
+	require.Len(t, diags[0].Related, 1)
+	assert.Equal(t, 2, diags[0].Related[0].Location.Line)
+}
+
+// Calls that analysis does not resolve to the local definition (through
+// use-package, or a package-qualified head) must still be checked: resolving
+// calls per site fixed cross-package false positives, and must not drop these.
+func TestUserArity_CallsNotResolvedToLocalDef(t *testing.T) {
+	for _, tc := range []struct{ name, source string }{
+		{"use-package", "(in-package 'a)\n(export 'scale)\n(defun scale (n) n)\n(in-package 'b)\n(use-package 'a)\n(scale 1 2)"},
+		{"qualified", "(in-package 'a)\n(defun scale (n) n)\n(in-package 'b)\n(a:scale 1 2)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			diags := lintCheckSemantic(t, AnalyzerUserArity, tc.source)
+			require.Len(t, diags, 1)
+			assert.Contains(t, diags[0].Message, "accepts at most 1 argument(s), got 2")
+		})
+	}
+}
+
+// A call that may reach another package's put (a qualified host-package
+// call, a call from a package that does not use app, or one that also uses
+// statedb) is not checked against app's put, and quoted lists are data.
+func TestUserArity_Negative_OtherPackageAndQuoted(t *testing.T) {
+	source := "(in-package 'app)\n(defun put (k) k)\n(statedb:put 1 2)\n(def table '((put 1 2 3)))\n(def t2 ''((put 1 2 3)))\n(put 1)" +
+		"\n(in-package 'b)\n(put 1 2)\n(in-package 'c)\n(use-package 'statedb)\n(use-package 'app)\n(put 1 2)"
+	assertNoDiags(t, lintCheckSemantic(t, AnalyzerUserArity, source))
+}
+
+// A call that analysis resolves to another file's app:put is not checked
+// against this file's app:put, whose signature differs.
+func TestUserArity_Negative_ImportFromOtherFile(t *testing.T) {
+	dir := t.TempDir()
+	other := "(in-package 'app)\n(export 'put)\n(defun put (a b c) a)\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "0c.lisp"), []byte(other), 0o600))
+	source := "(in-package 'app)\n(export 'put)\n(defun put (k) k)\n(in-package 'b)\n(use-package 'app)\n(put 1 2 3)\n"
+	path := filepath.Join(dir, "a.lisp")
+	require.NoError(t, os.WriteFile(path, []byte(source), 0o600))
+	globals, pkgs, err := analysis.ScanWorkspaceFull(dir)
+	require.NoError(t, err)
+	l := &Linter{Analyzers: []*Analyzer{AnalyzerUserArity}}
+	diags, err := l.LintFileWithAnalysis([]byte(source), path,
+		&analysis.Config{ExtraGlobals: globals, PackageExports: pkgs, Filename: path})
+	require.NoError(t, err)
+	assertNoDiags(t, diags)
+}
+
 func TestUserArity_Negative_Variadic(t *testing.T) {
 	source := "(defun my-list (&rest items) items)\n(my-list 1 2 3 4 5)"
 	diags := lintCheckSemantic(t, AnalyzerUserArity, source)

@@ -11,6 +11,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestAppendVectorFromMapKeys(t *testing.T) {
+	got, steps := stepsOf(t, newLimitTestEnv(t), `
+		(let* ((m (sorted-map 'z 3 "a" 1 'b 2 -1 0))
+		       (ks (keys m))
+		       (v (append 'vector ks 'end)))
+		  (list ks v (map 'list (lambda (k) (get m k)) ks)))`)
+	require.NoError(t, lisp.GoError(got))
+	require.Equal(t, `'('(-1 "a" 'b 'z) (vector -1 "a" 'b 'z 'end) '(0 1 2 3))`, got.String())
+	require.Equal(t, int64(50), steps)
+}
+
 func TestAppendWithoutValuesCopiesSequenceStorage(t *testing.T) {
 	for _, source := range []string{"list", "vector"} {
 		for _, result := range []string{"list", "vector"} {

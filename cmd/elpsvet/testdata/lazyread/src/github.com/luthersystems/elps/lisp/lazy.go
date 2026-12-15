@@ -2,9 +2,15 @@ package lisp
 
 type LVal struct{ Str string }
 
+type lazyTable[T any] struct{ values []T }
+
+func (t *lazyTable[T]) get(i int) T    { return t.values[i] }
+func (t *lazyTable[T]) set(i int, v T) { t.values[i] = v }
+func (t *lazyTable[T]) slot(i int) *T  { return &t.values[i] }
+
 type Package struct {
 	symbols    map[string]*LVal
-	baseValues []*LVal
+	baseValues *lazyTable[*LVal]
 	Name       string
 }
 
@@ -23,14 +29,16 @@ type unrelated struct {
 }
 
 func bad(p *Package, s sortedmap, mp *mirror, e embedded) *LVal {
-	_ = p.symbols["x"]  // want "direct access to lazily materialized table Package.symbols"
-	_ = p.baseValues[0] // want "direct access to lazily materialized table Package.baseValues"
-	for range s.m {     // want "direct access to lazily materialized table sortedmap.m"
+	_ = p.symbols["x"]        // want "direct access to lazily materialized table Package.symbols"
+	_ = p.baseValues.get(0)   // want "direct access to lazily materialized table Package.baseValues"
+	p.baseValues.set(0, nil)  // want "direct access to lazily materialized table Package.baseValues"
+	_ = mp.baseValues.slot(0) // want "direct access to lazily materialized table Package.baseValues"
+	for range s.m {           // want "direct access to lazily materialized table sortedmap.m"
 	}
-	p.symbols["x"] = nil   // want "direct access to lazily materialized table Package.symbols"
-	_ = &s.m               // want "direct access to lazily materialized table sortedmap.m"
-	_ = mp.symbols         // want "direct access to lazily materialized table Package.symbols"
-	return e.baseValues[1] // want "direct access to lazily materialized table Package.baseValues"
+	p.symbols["x"] = nil       // want "direct access to lazily materialized table Package.symbols"
+	_ = &s.m                   // want "direct access to lazily materialized table sortedmap.m"
+	_ = mp.symbols             // want "direct access to lazily materialized table Package.symbols"
+	return e.baseValues.get(1) // want "direct access to lazily materialized table Package.baseValues"
 }
 
 type rawMap struct {
@@ -40,7 +48,7 @@ type rawMap struct {
 
 type rawPackage struct {
 	symbols    map[string]*LVal
-	baseValues []*LVal
+	baseValues *lazyTable[*LVal]
 	Name       string
 }
 
@@ -76,7 +84,7 @@ func good(u unrelated, s sortedmap, p *Package) {
 }
 
 // Allowlisted accessors.
-func (pkg *Package) baseValue(i int) *LVal { return pkg.baseValues[i] }
-func (pkg *Package) slotValue(i int) *LVal { return pkg.baseValues[i] }
-func (pkg *Package) ensureBaseValues()     { pkg.baseValues = make([]*LVal, 1) }
+func (pkg *Package) baseValue(i int) *LVal { return pkg.baseValues.get(i) }
+func (pkg *Package) slotValue(i int) *LVal { return pkg.baseValues.get(i) }
+func (pkg *Package) ensureBaseValues()     { pkg.baseValues = new(lazyTable[*LVal]) }
 func (m sortedmap) entry(k string) *LVal   { return m.m[k] }
