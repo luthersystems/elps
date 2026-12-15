@@ -763,70 +763,50 @@ func (p *Parser) ParseConsExpression() *lisp.LVal {
 	if !p.Accept(token.PAREN_L) {
 		return p.errorf("parse-error", "invalid symbol: %v", p.PeekType())
 	}
-	open := p.src.Token
 	expr := p.SExpr(nil)
 	if m := fmtraw.Meta(expr); p.preserveFormat && m != nil {
 		m.BracketType = '('
 	}
-	for {
-		p.ignoreComments()
-		p.attachTrailingComment(expr)
-		if p.src.IsEOF() {
-			// open.Source.Copy(): the error outlives the parse, and the
-			// token's Location belongs to the scanner (elps#426).
-			return p.errorAtf(open.Source.Copy(), "unmatched-syntax", "unclosed %s opened at %s", open.Text, open.Source)
-		}
-		if p.PeekType() == token.BRACE_R {
-			p.ReadToken()
-			return p.errorf("mismatched-syntax", "expected ) to close %s opened at %s, but found ]", open.Text, open.Source)
-		}
-		if p.Accept(token.PAREN_R) {
-			// Set end position from closing bracket.  p.SExpr stamped expr
-			// with the opening bracket token's Location, so open.Source is
-			// the parser's own reference to expr's location (issue #362).
-			if p.src.Token.Source != nil && open.Source != nil {
-				open.Source.EndPos = p.src.Token.Source.Pos + 1
-				open.Source.EndLine = p.src.Token.Source.Line
-				open.Source.EndCol = p.src.Token.Source.Col + 1
-			}
-			p.recordClosingBracketNewline(expr)
-			break
-		}
-		x := p.ParseExpression()
-		if x.IsError() {
-			return x
-		}
-		expr.Cells = append(expr.Cells, x) //elps:mutates children accumulate onto this parse's own node (p.SExpr/p.QExpr above) while the tree is parser-owned
-	}
-	p.captureInnerTrailingComments(expr)
-	return expr
+	return p.parseChildren(expr, token.PAREN_R, token.BRACE_R)
 }
 
 func (p *Parser) ParseList() *lisp.LVal {
 	if !p.Accept(token.BRACE_L) {
 		return p.errorf("parse-error", "invalid symbol: %v", p.PeekType())
 	}
-	open := p.src.Token
 	expr := p.QExpr(nil)
 	if m := fmtraw.Meta(expr); p.preserveFormat && m != nil {
 		m.BracketType = '['
 	}
+	return p.parseChildren(expr, token.BRACE_R, token.PAREN_R)
+}
+
+// parseChildren batches appends so a short form needs only one backing
+// array, sized for its children. An empty form keeps nil cells.
+func (p *Parser) parseChildren(expr *lisp.LVal, closing, mismatched token.Type) *lisp.LVal {
+	open := p.src.Token
+	var batch [8]*lisp.LVal
+	var n int
+	var cells lisp.Cells
+	var last *lisp.LVal
 	for {
 		p.ignoreComments()
-		p.attachTrailingComment(expr)
+		p.attachTrailingComment(last)
 		if p.src.IsEOF() {
-			// open.Source.Copy(): the error outlives the parse, and the
-			// token's Location belongs to the scanner (elps#426).
+			// The error outlives the parse and the scanner owns the
+			// token's Location, so the error gets a copy (elps#426).
 			return p.errorAtf(open.Source.Copy(), "unmatched-syntax", "unclosed %s opened at %s", open.Text, open.Source)
 		}
-		if p.PeekType() == token.PAREN_R {
+		if p.PeekType() == mismatched {
 			p.ReadToken()
-			return p.errorf("mismatched-syntax", "expected ] to close %s opened at %s, but found )", open.Text, open.Source)
+			return p.errorf("mismatched-syntax", "expected %s to close %s opened at %s, but found %s", closing, open.Text, open.Source, mismatched)
 		}
-		if p.Accept(token.BRACE_R) {
-			// Set end position from closing bracket.  p.QExpr stamped expr
-			// with the opening bracket token's Location, so open.Source is
-			// the parser's own reference to expr's location (issue #362).
+		if p.Accept(closing) {
+			// The expression gets the opening token's location. Extend it
+			// through the closing bracket before sealing the tree. Write
+			// through open.Source, the parser's own reference to expr's
+			// location, because an LVal's location is read-only outside
+			// package lisp (issue #362).
 			if p.src.Token.Source != nil && open.Source != nil {
 				open.Source.EndPos = p.src.Token.Source.Pos + 1
 				open.Source.EndLine = p.src.Token.Source.Line
@@ -835,12 +815,18 @@ func (p *Parser) ParseList() *lisp.LVal {
 			p.recordClosingBracketNewline(expr)
 			break
 		}
-		x := p.ParseExpression()
-		if x.IsError() {
-			return x
+		last = p.ParseExpression()
+		if last.IsError() {
+			return last
 		}
-		expr.Cells = append(expr.Cells, x) //elps:mutates children accumulate onto this parse's own node (p.SExpr/p.QExpr above) while the tree is parser-owned
+		batch[n] = last
+		n++
+		if n == len(batch) {
+			cells = append(cells, batch[:]...)
+			n = 0
+		}
 	}
+	expr.Cells = append(cells, batch[:n]...) //elps:mutates both callers pass a fresh parser-owned list before sealing
 	p.captureInnerTrailingComments(expr)
 	return expr
 }
@@ -855,14 +841,13 @@ func (p *Parser) ignoreComments() {
 }
 
 // attachTrailingComment checks if the first pending comment is an inline
-// trailing comment (PrecedingNewlines == 0) on the last child of parent.
+// trailing comment (PrecedingNewlines == 0) on the last child.
 // If so, it moves the comment from pendingComments to the child's TrailingComment.
-func (p *Parser) attachTrailingComment(parent *lisp.LVal) {
-	if !p.preserveFormat || len(parent.Cells) == 0 || len(p.pendingComments) == 0 {
+func (p *Parser) attachTrailingComment(last *lisp.LVal) {
+	if !p.preserveFormat || last == nil || len(p.pendingComments) == 0 {
 		return
 	}
 	if p.pendingComments[0].PrecedingNewlines == 0 {
-		last := parent.Cells[len(parent.Cells)-1]
 		fmtraw.EnsureMeta(last).TrailingComment = p.pendingComments[0]
 		p.pendingComments = p.pendingComments[1:]
 	}

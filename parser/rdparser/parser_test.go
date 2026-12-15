@@ -8,11 +8,48 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/luthersystems/elps/internal/fmtraw"
 	"github.com/luthersystems/elps/lisp"
 	"github.com/luthersystems/elps/parser/token"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestParseChildBatches(t *testing.T) {
+	for _, pair := range []string{"()", "[]"} {
+		for _, n := range []int{0, 1, 7, 8, 9, 16, 17} {
+			var src strings.Builder
+			src.WriteByte(pair[0])
+			for i := range n {
+				fmt.Fprintf(&src, "%d ", i)
+			}
+			src.WriteByte(pair[1])
+			expr := parseOne(t, src.String())
+			require.Len(t, expr.Cells, n)
+			if n == 0 {
+				assert.Nil(t, expr.Cells)
+			}
+			for i, child := range expr.Cells {
+				assert.Equal(t, i, child.Int)
+				assert.True(t, child.IsSealed())
+			}
+			assert.Equal(t, src.Len(), mustSourceLoc(expr).EndPos)
+		}
+
+		// The first comment follows a full batch. The second follows a
+		// nested form still waiting in the next batch.
+		src := pair[:1] + "1 2 3 4 5 6 7 8 ; eight\n(foo) ; nine\n" + pair[1:]
+		expr, err := NewFormatting(token.NewScannerString("test", src)).Parse()
+		require.NoError(t, err)
+		require.Len(t, expr.Cells, 9)
+		for i, want := range []string{"; eight", "; nine"} {
+			meta := fmtraw.Meta(expr.Cells[7+i])
+			require.NotNil(t, meta)
+			require.NotNil(t, meta.TrailingComment)
+			assert.Equal(t, want, meta.TrailingComment.Text)
+		}
+	}
+}
 
 func TestComments(t *testing.T) {
 	tests := []struct {
