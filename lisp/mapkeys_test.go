@@ -5,6 +5,7 @@ package lisp
 import (
 	"fmt"
 	"math/rand"
+	"reflect"
 	"sort"
 	"testing"
 )
@@ -94,6 +95,24 @@ func TestMapKeysMatchesOldImplementation(t *testing.T) {
 	}
 }
 
+// Keys and Entries share textKey. Check both against the constructors,
+// including the quote flag and the key type after an overwrite.
+func TestSortedMapKeyHeaders(t *testing.T) {
+	m := newmap()
+	m.Set(String("a"), Int(1))
+	m.Set(Symbol("b"), Int(2))
+	m.Set(Symbol("a"), Int(3))
+	m.Set(String("b"), Int(4))
+	keys := m.Keys().Cells
+	pairs := sortedMapEntries(m).Cells
+	for i, want := range []*LVal{Quote(Symbol("a")), String("b")} {
+		k, pk := keys[i], pairs[i].Cells[0]
+		if k == pk || !reflect.DeepEqual(k, want) || !reflect.DeepEqual(pk, want) {
+			t.Fatalf("key %d: got %#v and %#v, want distinct copies of %#v", i, k, pk, want)
+		}
+	}
+}
+
 // oldJSONMapEntries is the pre-#670 jsonMap.Entries, kept as the oracle.
 func oldJSONMapEntries(m jsonMap) []*LVal {
 	cells := make([]*LVal, len(m))
@@ -139,8 +158,11 @@ func TestJSONMapEntriesMatchesOldImplementation(t *testing.T) {
 }
 
 func TestMapEntriesAllocs(t *testing.T) {
-	_, jm := benchKeysMaps()
+	sm, jm := benchKeysMaps()
 	buf := make([]*LVal, jm.Len())
+	if got := testing.AllocsPerRun(50, func() { _ = sm.Entries(buf) }); got > 4 {
+		t.Errorf("sortedmap.Entries allocs = %v, want <= 4 (three batch arrays and the count)", got)
+	}
 	if got := testing.AllocsPerRun(50, func() { _ = jm.Entries(buf) }); got > 4 {
 		t.Errorf("jsonMap.Entries allocs = %v, want <= 4 (three batch arrays and the count)", got)
 	}
@@ -148,10 +170,9 @@ func TestMapEntriesAllocs(t *testing.T) {
 
 func TestMapKeysAllocs(t *testing.T) {
 	sm, jm := benchKeysMaps() // 100 entries, 10 of them symbol keys
-	// cells + batched string keys + list header, plus Symbol and Quote per
-	// symbol key.
-	if got := testing.AllocsPerRun(50, func() { _ = sm.Keys() }); got != 3+2*10 {
-		t.Errorf("sortedmap.Keys allocs = %v, want %d", got, 3+2*10)
+	// The cells, the batch of keys and the list header.
+	if got := testing.AllocsPerRun(50, func() { _ = sm.Keys() }); got != 3 {
+		t.Errorf("sortedmap.Keys allocs = %v, want 3", got)
 	}
 	if got := testing.AllocsPerRun(50, func() { _ = jm.Keys() }); got != 3 {
 		t.Errorf("jsonMap.Keys allocs = %v, want 3", got)
