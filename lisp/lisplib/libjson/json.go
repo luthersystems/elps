@@ -850,28 +850,12 @@ type dumpOptions struct {
 func (s *Serializer) dumpLimit(v *lisp.LVal, stringNums bool, opts dumpOptions) (dumpResult, error) {
 	limit, budget, meter := opts.limit, opts.budget, opts.meter
 
-	var b []byte
-	var loadable bool
 	enc := getEncoder(stringNums)
+	defer putEncoder(enc)
 	if err := enc.encodeLimit(v, limit, budget, meter); err != nil {
-		putEncoder(enc)
-		return dumpResult{bytes: nil, loadable: false}, err
+		return dumpResult{}, err
 	}
-	// The bytes escape to the caller, so this path DONATES the buffer rather
-	// than recycling it: the encoder goes back to the pool with an empty one
-	// and the caller keeps the array, exactly as it did before the pool
-	// existed.  Copying instead was measured and is worse -- see donateBuffer.
-	//
-	// The two calls below are order-dependent and the order is the safe one
-	// only by a property of loadableBytes: donateBuffer EMPTIES the buffer, so
-	// anything reading it afterwards reads nothing, and loadableBytes gets
-	// away with running second because it reads the nestedDeep and
-	// wroteNative flags and never the bytes.  Keep it that way -- if
-	// loadableBytes ever needs the document, it has to run BEFORE the buffer
-	// is donated.
-	b, loadable = enc.donateBuffer(), enc.loadableBytes()
-	putEncoder(enc)
-	return dumpResult{bytes: b, loadable: loadable}, nil
+	return dumpResult{loadable: enc.loadableBytes(), bytes: enc.takeBytes()}, nil
 }
 
 // dumpString serializes v straight to a string.
