@@ -960,6 +960,16 @@ func jsonMessage(v any) (json.RawMessage, bool) {
 	case *ownMessage:
 		return m.msg, true
 	case *json.RawMessage:
+		// An optional Go field (Body *json.RawMessage) reaches lisp as a
+		// typed nil pointer.  Dereferencing it panicked into an
+		// internal-panic that handler-bind cannot catch.  Read it as the
+		// message `null`, which is what json:dump-bytes and
+		// json:dump-message already write for it (RawMessage.MarshalJSON and
+		// the native walker treat a nil receiver as null), so every
+		// accessor agrees on one value.
+		if m == nil {
+			return json.RawMessage("null"), true
+		}
 		return *m, true
 	}
 	return nil, false
