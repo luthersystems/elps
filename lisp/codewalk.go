@@ -996,11 +996,8 @@ func (w *CodeWalker) special(v *LVal, op string, kind formKind, depth int) *LVal
 				w.emitBind(ctrl.Cells[0], op, d+1, nil)
 			}
 			w.forms(b, 2, depth)
-			if !w.sourceAnalysis && len(ctrl.Cells) > 2 {
-				for i := 2; i < len(ctrl.Cells); i++ {
-					cb.set(i, w.form(ctrl.Cells[i], d+1))
-				}
-			}
+			// The result form sees the loop variable's final value.
+			w.forms(cb, 2, d)
 			leave(v)
 			b.set(1, cb.done())
 		}
