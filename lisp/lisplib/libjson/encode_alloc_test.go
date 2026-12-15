@@ -60,36 +60,8 @@ func TestEncodeWideSequenceTraversalSpace(t *testing.T) {
 	assert.Zero(t, bytesPerOp, "shallow traversal allocated scratch storage")
 }
 
-// TestEncodeDoesNotAllocateForCycleTracking pins the guard's stated contract:
-// a document that is not cyclic pays nothing for it.  Serializing costs
-// exactly the allocations it cost before the guard existed, because the pass
-// that writes every real document carries a single int down the stack and
-// touches no map at all.
-//
-// The counts below were measured on the commit before the guard (origin/main
-// at f5d3d9e).  They are equalities, not bounds: this is the assertion that
-// the encoder is walking the same code it always did.
-//
-// They each dropped by exactly one when the encoder was pooled (issue #379,
-// item 6): the encoder struct itself is no longer allocated per document.
-// Nothing else here moved, which is the point of keeping these as equalities
-// -- the map batching that landed in the same change saves 2 allocations per
-// entry, and every map in this test has exactly ONE entry, where batching
-// three objects into three arrays is a wash.  A count that fell further than
-// one would mean the shapes below stopped being the shapes described.
-//
-// They dropped again by exactly one per map (62 maps in the nested case)
-// when Entries stopped sorting through a sort.Interface adapter, whose
-// conversion boxed the slice once per call (issue #670, item 3).
-//
-// They fell to a per-document constant when encodeSortMap stopped
-// materialising pair lists and began sorting (key, value) views into a pooled
-// scratch slice: a built-in map now costs no allocation of its own, so the
-// flat object costs what the leaf does and the 62-map nest costs only its
-// fixed per-document overhead.
-//
-// Red-proof: replacing encodeGuard{} in encode with a guard whose path set is
-// made up front fails every case here.
+// The counting pass only needs a depth counter. Allocating a path set
+// before the walk reaches encodeGuardDepth would charge every document.
 func TestEncodeDoesNotAllocateForCycleTracking(t *testing.T) {
 	shared := lisp.SortedMap()
 	shared.MapSetString("a", lisp.Int(1))
@@ -97,24 +69,48 @@ func TestEncodeDoesNotAllocateForCycleTracking(t *testing.T) {
 	tests := []struct {
 		name string
 		v    *lisp.LVal
-		want int
 	}{
-		{"leaf", lisp.Int(1), 1},
-		{"flat object", shared, 1},
+		{"leaf", lisp.Int(1)},
+		{"flat object", shared},
 		// One map short of the depth that abandons the counting pass: the
 		// value at the bottom sits at encodeGuardDepth-1.
-		{"nested to the last depth the counting pass writes", nestMaps(encodeGuardDepth-2, lisp.Int(1)), 4},
+		{"nested to the last depth the counting pass writes", nestMaps(encodeGuardDepth-2, lisp.Int(1))},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			got := testing.AllocsPerRun(50, func() {
+			// AllocsPerRun warms the buffer once. Keep the encoder here
+			// so GC cannot evict it, and measure the walk without copying
+			// the result for a caller.
+			var enc encoder
+			walk := func() {
+				enc.buf.Reset()
+				if err := enc.encode(test.v); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// GC can still clear mapPairPool. Retry a cold sample since
+			// a path set would allocate on every walk.
+			got := testing.AllocsPerRun(50, walk)
+			if got != 0 {
+				got = testing.AllocsPerRun(50, walk)
+			}
+			assert.Zero(t, got)
+
+			// Dump itself, through the pool: with a warm pooled encoder the
+			// only allocation is the caller's copy of the result.  A GC can
+			// empty the pool, so retry once before failing; a change that
+			// makes getEncoder or takeBytes allocate on every call still
+			// fails both tries.
+			dump := func() {
 				if _, err := Dump(test.v, false); err != nil {
 					t.Fatal(err)
 				}
-			})
-			// AllocsPerRun averages over its runs but the encoder is
-			// deterministic, so the mean is the count itself.
-			assert.Equal(t, test.want, int(got))
+			}
+			got = testing.AllocsPerRun(50, dump)
+			if got > 1 {
+				got = testing.AllocsPerRun(50, dump)
+			}
+			assert.LessOrEqual(t, got, 1.0)
 		})
 	}
 }

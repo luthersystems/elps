@@ -4,6 +4,7 @@ package libjson_test
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -99,6 +100,59 @@ func benchRecords(n int) []byte {
 	}
 	sb.WriteByte(']')
 	return []byte(sb.String())
+}
+
+// BenchmarkJSONRecords measures each direction on the same nested records.
+// Dump starts with a decoded Lisp value and returns bytes the caller owns.
+func BenchmarkJSONRecords(b *testing.B) {
+	for _, n := range []int{20, 200, 1000} {
+		doc := benchRecords(n)
+		b.Run(fmt.Sprintf("Load/%d", n), func(b *testing.B) {
+			b.SetBytes(int64(len(doc)))
+			b.ReportAllocs()
+			for b.Loop() {
+				if v := libjson.Load(doc, false); v.Type != lisp.LArray || v.Len() != n {
+					b.Fatalf("expected %d records, got %v", n, v)
+				}
+			}
+		})
+		b.Run(fmt.Sprintf("Dump/%d", n), func(b *testing.B) {
+			benchDumpRecords(b, doc, false)
+		})
+	}
+}
+
+// BenchmarkDumpPlainLargeGC measures a 300 KB dump when the next request
+// cannot reuse the buffer. A copy then costs a full extra document.
+func BenchmarkDumpPlainLargeGC(b *testing.B) {
+	benchDumpRecords(b, benchRecords(1000), true)
+}
+
+func benchDumpRecords(b *testing.B, doc []byte, cold bool) {
+	b.Helper()
+	v := libjson.Load(doc, false)
+	if v.IsError() {
+		b.Fatal(v)
+	}
+	want, err := libjson.Dump(v, false)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.SetBytes(int64(len(want)))
+	b.ReportAllocs()
+	for b.Loop() {
+		if cold {
+			// sync.Pool can serve an entry from the previous GC cycle.
+			// Run two collections outside the timer to measure only Dump.
+			b.StopTimer()
+			runtime.GC()
+			runtime.GC()
+			b.StartTimer()
+		}
+		if got, err := libjson.Dump(v, false); err != nil || len(got) != len(want) {
+			b.Fatalf("dump returned %d bytes and %v, want %d bytes", len(got), err, len(want))
+		}
+	}
 }
 
 // BenchmarkLoadSizes measures load across document sizes: small (the record

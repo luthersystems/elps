@@ -20,7 +20,11 @@ const (
 
 // DurableTimeCodec is the durable codec of time values (Time).  A time
 // saves as its instant in UTC, RFC 3339 with nanoseconds, and loads in
-// UTC.  The location is not saved, because its rules come from the host's
+// UTC.  Save refuses a time whose UTC year is outside 0000 to 9999:
+// RFC 3339 has four-digit years, so Load could not read that text back,
+// and a saved document must always load (a zone offset can move a valid
+// local time such as 9999-12-31T23:59:59-05:00 into year 10000).
+// The location is not saved, because its rules come from the host's
 // timezone database, which peers do not share.
 var DurableTimeCodec = NewDurableTimeCodec(DurableTimeName)
 
@@ -39,7 +43,14 @@ func NewDurableTimeCodec(name string) libjson.DurableCodec[ownedTime] {
 			if !ok {
 				return nil, fmt.Errorf("%s: not a time value", name)
 			}
-			return lisp.String(t.UTC().Format(time.RFC3339Nano)), nil
+			u := t.UTC()
+			// Our own message, not MarshalText's, so the error text a
+			// transaction sees does not depend on the Go version
+			// (luthersystems/elps#928; libjson's native walker does the same).
+			if y := u.Year(); y < 0 || y > 9999 {
+				return nil, fmt.Errorf("%s: time has UTC year %d, outside of 0 to 9999", name, y)
+			}
+			return lisp.String(u.Format(time.RFC3339Nano)), nil
 		},
 		Load: func(_ *lisp.LEnv, _ int, p *lisp.LVal) (*lisp.LVal, error) {
 			if p.Type != lisp.LString {

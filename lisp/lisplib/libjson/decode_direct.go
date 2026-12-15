@@ -7,6 +7,7 @@ import (
 	"errors"
 	"math"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/luthersystems/elps/internal/jsonraw"
@@ -83,6 +84,8 @@ type directDecoder[T directText] struct {
 	// stack is scratch space shared by every array being decoded, so each
 	// array's final cell slice is allocated once at its exact length.
 	stack []*lisp.LVal
+	// texts owns short strings copied from byte input. See retainText.
+	texts strings.Builder
 	opts  LoadOpts
 	i     int
 	// depth is the number of arrays and objects open at d.i.
@@ -295,13 +298,39 @@ func (d *directDecoder[T]) str() string {
 	}
 	d.i = i + 1
 	if body := src[start+1 : i]; !escaped && (ascii || d.validUTF8(body)) {
-		return string(body)
+		return d.retainText(body)
 	}
 	var s string
 	if err := json.Unmarshal([]byte(src[start:d.i]), &s); err != nil {
 		d.fail = true
 	}
 	return s
+}
+
+// retainText shares one allocation across short keys and values copied
+// from byte input. A string that outlives the document keeps at most one
+// 64-byte block alive. That costs less than one LVal on 64-bit systems
+// and preserves most of the allocation savings in BenchmarkJSONRecords.
+//
+// Builder appends leave earlier strings intact. String input already shares
+// storage, and Go handles zero or one byte without allocating. Give strings
+// over a quarter block their own storage to limit unused space at the end.
+func (d *directDecoder[T]) retainText(raw T) string {
+	const maxBlock = 64
+	b, ok := any(raw).([]byte)
+	if !ok || len(b) < 2 || len(b) > maxBlock/4 || len(d.src) < maxBlock {
+		return string(raw)
+	}
+	if len(b) > d.texts.Cap()-d.texts.Len() {
+		// Start small when the document has few strings. Grow without
+		// copying the previous block, which the decoded values still use.
+		size := min(maxBlock, max(16, len(b), 2*d.texts.Cap()))
+		d.texts.Reset()
+		d.texts.Grow(size)
+	}
+	start := d.texts.Len()
+	d.texts.Write(b)
+	return d.texts.String()[start:]
 }
 
 // number decodes the number at d.i.  It checks the number grammar of RFC
@@ -352,7 +381,7 @@ func (d *directDecoder[T]) number() *lisp.LVal {
 	// every number in every mode.
 	raw := src[start:i]
 	if d.opts.StringNumbers {
-		return lisp.String(string(raw))
+		return lisp.String(d.retainText(raw))
 	}
 	if d.opts.ExactIntegers {
 		// A short canonical int is what loadNumber makes of the same text.

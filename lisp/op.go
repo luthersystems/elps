@@ -713,6 +713,8 @@ func threadValue(env *LEnv, args *LVal, last bool) *LVal {
 			// though its arguments have already been evaluated.
 			env.Runtime.Stack.setTopTerminal(true)
 		}
+		// Restore the step's call site after evaluating its operands, as evalSExprCells does.
+		env.loc = expr.loc()
 		val = env.callValueFunction(fun, SExpr(cells))
 		if val.IsError() {
 			return val

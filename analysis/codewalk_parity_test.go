@@ -26,7 +26,7 @@ func TestCodeWalkAnalysisParity(t *testing.T) {
 		`(let ((x outer) (y (lambda (p) p))) (let* ((x x) (z y)) (+ x z)))`,
 		`(flet ((f (x) (f x)) (g (y) (f y))) (f (g 1))) (labels ((f (x) (g x)) (g (y) (f y))) (g 2))`,
 		`(macrolet ((m (x) unknown) (n (y) y)) (m unknown)) (defmacro m (x) (quasiquote (list x (unquote x) unknown))) (m unknown)`,
-		`(dotimes (i limit ignored) (+ i unknown)) (handler-bind ((condition (lambda (c) c) extra) (short)) unknown)`,
+		`(dotimes (i limit (list i result)) (+ i unknown)) (handler-bind ((condition (lambda (c) c) extra) (short)) unknown)`,
 		`(cond (true yes) (else no) [bracket omitted] malformed () ((pred x) y))`,
 		`(quasiquote [f (unquote (f unknown)) (unquote-splicing missing) (quasiquote (unquote x)) '(unquote y)])`,
 		`(function f ignored) (set! x value ignored) (qualified-symbol ignored extra) (quote omitted) #'f`,

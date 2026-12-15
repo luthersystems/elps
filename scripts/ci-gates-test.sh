@@ -3887,6 +3887,34 @@ for f in sorted(glob.glob(os.path.join(root, ".github", "workflows", "*.y*ml")))
                           f"'{CALLED_AGGREGATES[base]}' is the required check")
         continue
 
+    # dependabot-automerge.yml is not a check anyone may require: its one job
+    # is skipped on every PR but Dependabot's, and it approves and merges
+    # rather than tests. It runs on `pull_request` only because GitHub blocks
+    # `pull_request_target` on public repositories (see the file's header).
+    # An aggregate there would be a required check that could only ever block
+    # people's PRs, so the file is exempt by name and must stay aggregate-free.
+    # The exemption holds only while the file stays what makes it safe on
+    # `pull_request` with a write token: every job gated on a Dependabot
+    # actor, and no checkout, since a checkout would run the PR's bumped
+    # dependency code with that token.
+    NOT_CHECKS = {"dependabot-automerge.yml"}
+    if base in NOT_CHECKS:
+        bad_jobs = []
+        for j, v in jobs.items():
+            cond = str(v.get("if") or "")
+            uses = [str(st.get("uses") or "") for st in (v.get("steps") or []) if isinstance(st, dict)]
+            if jobname(j).startswith(MARKER):
+                bad_jobs.append(f"{j}: is a '{MARKER} ...' job")
+            if "github.actor == 'dependabot[bot]'" not in cond:
+                bad_jobs.append(f"{j}: its if: does not require github.actor == 'dependabot[bot]'")
+            if any(u.startswith("actions/checkout") for u in uses):
+                bad_jobs.append(f"{j}: checks out the PR")
+        if bad_jobs:
+            failures.append(f"{base}: exempt as Dependabot automation, but " + "; ".join(bad_jobs))
+        else:
+            passes.append(f"{base}: Dependabot automation, not a check; exempt from the aggregate rule")
+        continue
+
     aggs = [j for j in jobs if jobname(j).startswith(MARKER)]
     if aggs and filtered:
         failures.append(

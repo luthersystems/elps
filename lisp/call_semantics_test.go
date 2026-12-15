@@ -197,6 +197,22 @@ func TestThreadStepErrorPreventsFollowingSteps(t *testing.T) {
 	}
 }
 
+func TestThreadStepErrorLocation(t *testing.T) {
+	for _, tc := range []struct{ src, where string }{
+		{"(thread-first 7\n  (mod\n    (if true 0 1))\n  (identity))", "thread.lisp:2:3"},
+		{"(thread-last 0\n  (mod\n    (+ 3 4)))", "thread.lisp:2:3"},
+		// An error in the explicit argument keeps its own location.
+		{"(thread-last 7\n  (mod\n    (mod 2 0)))", "thread.lisp:3:5"},
+	} {
+		t.Run(tc.src, func(t *testing.T) {
+			got := newCallSemanticsEnv(t).LoadString("thread.lisp", tc.src)
+			require.Equal(t, lisp.LError, got.Type)
+			assert.Equal(t, tc.where+": lisp:mod: second argument is zero", got.String())
+			assert.Equal(t, tc.where, got.CallStack().Top().Source.String())
+		})
+	}
+}
+
 func TestThreadPreservesReturnedData(t *testing.T) {
 	for _, thread := range []string{"thread-first", "thread-last"} {
 		for _, value := range []string{
