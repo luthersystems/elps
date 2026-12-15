@@ -306,6 +306,17 @@ func (m sortedmap) keytype(k string) keytype {
 	return m.typemap()[k]
 }
 
+// textKey builds a string or quoted symbol key as a value.  The caller stores
+// it in one key array for the whole call, so Keys and Entries make one
+// allocation for all keys rather than one or two per key.
+func (m sortedmap) textKey(k string) LVal {
+	t := LString
+	if m.keytype(k) != stringkey {
+		t = LSymbol
+	}
+	return LVal{Type: t, Str: k, quoted: t == LSymbol}
+}
+
 func (m sortedmap) puttype(k string, t keytype) {
 	if m.kt.types == nil {
 		m.kt.types = make(typemap)
@@ -535,8 +546,9 @@ func (m sortedmap) Set(key, val *LVal) *LVal {
 //
 // The arrays are jointly retained: holding one pair keeps all of them alive.
 // That is acceptable here because the caller supplied a buffer sized for the
-// whole map and every in-tree caller (the encoder, Keys, sortedMapString,
-// the sorted-map builtins) drops the entries as a unit.
+// whole map and every in-tree caller (the encoder, sortedMapString, the
+// sorted-map builtins) drops the entries as a unit.  Keys makes the same
+// trade for its key array; see its comment.
 func (m sortedmap) Entries(buf []*LVal) *LVal {
 	m.forceAll()
 	if len(m.ints()) != 0 {
@@ -551,28 +563,12 @@ func (m sortedmap) Entries(buf []*LVal) *LVal {
 	}
 	pairs := make([]LVal, n)
 	slots := make([]*LVal, 2*n)
-	// The key array is made on first use rather than up front: a map keyed
-	// entirely by symbols takes the other arm below and would otherwise pay
-	// n LVals of dead storage for keys it never writes.
-	var keys []LVal
+	keys := make([]LVal, n)
 	i := 0
 	for ks, v := range m.m {
 		cells := slots[2*i : 2*i+2 : 2*i+2]
-		switch m.keytype(ks) {
-		case stringkey:
-			if keys == nil {
-				keys = make([]LVal, n)
-			}
-			keys[i] = LVal{Type: LString, Str: ks}
-			cells[0] = &keys[i]
-		default:
-			// A symbol key is quoted, and Quote copies a not-yet-quoted
-			// value to flag it, so this arm allocates a second LVal that
-			// the string arm does not.  Symbol keys are the rare case, so
-			// they keep the straightforward construction.
-			cells[0] = Quote(Symbol(ks))
-		}
-		cells[1] = v
+		keys[i] = m.textKey(ks)
+		cells[0], cells[1] = &keys[i], v
 		pairs[i] = LVal{Type: LSExpr, quoted: true, Cells: cells}
 		buf[i] = &pairs[i]
 		i++
@@ -583,9 +579,11 @@ func (m sortedmap) Entries(buf []*LVal) *LVal {
 
 // Keys builds the sorted key list directly rather than through Entries, so
 // it pays for no pair headers or value slots that would only be discarded.
-// Each key is the same fresh value Entries puts in its pair: a string key is
-// an unquoted LString (carved from one batch array), a symbol key is
-// Quote(Symbol(k)).  The list and every key are fresh per call.
+// The list and every key are fresh per call.  All keys of one call live in
+// one array, so a program that keeps a single key keeps every key of that
+// call, and their strings, reachable.  Callers almost always drop the key
+// list as a unit, so saving one or two allocations per key is the better
+// trade.
 func (m sortedmap) Keys() *LVal {
 	if len(m.ints()) != 0 {
 		return m.keysWithInts()
@@ -595,19 +593,11 @@ func (m sortedmap) Keys() *LVal {
 	if n == 0 {
 		return QExpr(cells)
 	}
-	var keys []LVal
+	keys := make([]LVal, n)
 	i := 0
 	for ks := range m.m {
-		switch m.keytype(ks) {
-		case stringkey:
-			if keys == nil {
-				keys = make([]LVal, n)
-			}
-			keys[i] = LVal{Type: LString, Str: ks}
-			cells[i] = &keys[i]
-		default:
-			cells[i] = Quote(Symbol(ks))
-		}
+		keys[i] = m.textKey(ks)
+		cells[i] = &keys[i]
 		i++
 	}
 	slices.SortFunc(cells, compareKeyStr)
@@ -638,13 +628,8 @@ func (m sortedmap) entriesWithInts(buf []*LVal) *LVal {
 	}
 	for ks, v := range m.m {
 		cells := slots[2*i : 2*i+2 : 2*i+2]
-		if m.keytype(ks) == stringkey {
-			keys[i] = LVal{Type: LString, Str: ks}
-			cells[0] = &keys[i]
-		} else {
-			cells[0] = Quote(Symbol(ks))
-		}
-		cells[1] = v
+		keys[i] = m.textKey(ks)
+		cells[0], cells[1] = &keys[i], v
 		pairs[i] = LVal{Type: LSExpr, quoted: true, Cells: cells}
 		buf[i] = &pairs[i]
 		i++
@@ -668,12 +653,8 @@ func (m sortedmap) keysWithInts() *LVal {
 		i++
 	}
 	for ks := range m.m {
-		if m.keytype(ks) == stringkey {
-			keys[i] = LVal{Type: LString, Str: ks}
-			cells[i] = &keys[i]
-		} else {
-			cells[i] = Quote(Symbol(ks))
-		}
+		keys[i] = m.textKey(ks)
+		cells[i] = &keys[i]
 		i++
 	}
 	slices.SortFunc(cells[:ni], func(a, b *LVal) int { return cmp.Compare(a.Int, b.Int) })

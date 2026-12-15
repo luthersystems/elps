@@ -36,8 +36,8 @@ func lazyTableTemplate(tb testing.TB, n int) *lisp.Template {
 }
 
 // BenchmarkLazyVMTables measures what a lazy NewVM costs for a plan of 2000
-// and of 8000 definitions, and what the VM costs when it then calls 1%, 10%
-// or all of the functions (luthersystems/elps#944).  A host that forks one
+// and of 8000 definitions, and what the VM costs when it then calls one
+// function, 1%, 10% or all of them (luthersystems/elps#944). A host that forks one
 // VM for each transaction pays the first number every time and reads only a
 // small part of the plan.
 //
@@ -79,6 +79,7 @@ func BenchmarkLazyVMTables(b *testing.B) {
 			return calls
 		}
 		b.Run(fmt.Sprintf("defs=%d/touch=0", n), func(b *testing.B) { touch(b, nil) })
+		b.Run(fmt.Sprintf("defs=%d/touch=one", n), func(b *testing.B) { touch(b, cluster(1)) })
 		b.Run(fmt.Sprintf("defs=%d/touch=1pct-spread", n), func(b *testing.B) { touch(b, spread(100)) })
 		b.Run(fmt.Sprintf("defs=%d/touch=1pct-cluster", n), func(b *testing.B) { touch(b, cluster(n/100)) })
 		b.Run(fmt.Sprintf("defs=%d/touch=10pct-spread", n), func(b *testing.B) { touch(b, spread(10)) })

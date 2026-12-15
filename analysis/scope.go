@@ -18,7 +18,7 @@ const (
 	ScopeLet                       // let/let* body
 	ScopeFlet                      // flet/labels body
 	ScopeMacrolet                  // macrolet body
-	ScopeDotimes                   // dotimes body
+	ScopeDotimes                   // dotimes body and result form
 )
 
 func (k ScopeKind) String() string {

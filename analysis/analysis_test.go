@@ -84,8 +84,7 @@ func TestScope_Define_PackageScopedLookup(t *testing.T) {
 func TestScope_Lookup_NonUserPackage(t *testing.T) {
 	// Regression: Lookup and LookupLocal must find symbols defined in
 	// non-user packages. Without this, the minifier's macro template
-	// protection and the lint user-arity check both miss symbols in
-	// files that use (in-package 'some-pkg).
+	// protection misses symbols in files that use (in-package 'some-pkg).
 	parent := NewScope(ScopeGlobal, nil, nil)
 	child := NewScope(ScopeLet, parent, nil)
 
@@ -1087,9 +1086,9 @@ func TestAnalyze_UsePackage_PrefersImportedPackageOverOtherWorkspaceSymbol(t *te
 
 func TestScope_LookupLocal_NonUserPackageDefun(t *testing.T) {
 	// Regression: LookupLocal must find symbols from (in-package 'foo)
-	// files. The lint user-arity analyzer uses RootScope.LookupLocal to
-	// detect locally-shadowed functions; without this, arity mismatches in
-	// non-user packages become invisible.
+	// files. Without this, tools that look a defun up by name (the
+	// minifier's macro template protection, for one) miss definitions in
+	// non-user packages.
 	result := parseAndAnalyze(t, `(in-package 'mylib)
 (defun helper (x y) (+ x y))
 (helper 1 2)`)

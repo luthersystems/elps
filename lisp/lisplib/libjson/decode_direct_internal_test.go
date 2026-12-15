@@ -3,6 +3,7 @@
 package libjson
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -25,6 +26,28 @@ func directLoads(doc string, opts LoadOpts) map[string]func() (*lisp.LVal, bool)
 	return map[string]func() (*lisp.LVal, bool){
 		"bytes":  func() (*lisp.LVal, bool) { return (&Serializer{}).loadDirect([]byte(doc), opts) },
 		"string": func() (*lisp.LVal, bool) { return loadDirectString(doc, opts) },
+	}
+}
+
+// Force several text blocks, then overwrite the input. Keys, string values
+// and the spellings of numbers must survive both operations.
+func TestDirectDecoderOwnsText(t *testing.T) {
+	var doc strings.Builder
+	doc.WriteByte('{')
+	for i := range 80 {
+		fmt.Fprintf(&doc, `"field-%d":["café-%d",%d.250,"line\n%d"],`, i, i, i, i)
+	}
+	// Exercise both sides of the cutoff for sharing a text block.
+	fmt.Fprintf(&doc, `"end":["%s","%s"]}`, strings.Repeat("a", 16), strings.Repeat("b", 17))
+	s := &Serializer{}
+	for _, opts := range directOptSets {
+		src := []byte(doc.String())
+		want := s.loadIndirect(src, opts)
+		require.False(t, want.IsError())
+		got, ok := s.loadDirect(src, opts)
+		require.True(t, ok)
+		clear(src)
+		require.Equal(t, want.String(), got.String(), "opts %+v", opts)
 	}
 }
 

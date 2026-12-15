@@ -10,13 +10,12 @@ import (
 )
 
 // lazyReadAnalyzer confines direct access to the tables a lazy template VM
-// fills on demand: Package.symbols, Package.baseValues and sortedmap.m. Under
-// lazy instantiation (lisp/template_lazy.go) an unmaterialized package slot
-// has nil slot storage or a nil entry in baseValues, and a thawed binding or sorted-map
-// entry holds the lazyPending marker. A direct read that bypasses the filling
-// accessor -- Package.baseValue, Package.symbol, sortedmap.entry, or one of
-// the materializeSymbols/forceAll sweeps -- returns nil or leaks the marker
-// into the program.
+// fills on demand: Package.symbols, Package.baseValues and sortedmap.m.
+// An empty base slot refers to its template descriptor. Returning that
+// slot directly would hide shared values and skip pending fills. A thawed
+// binding or sorted-map entry can hold the lazyPending marker.
+// Use pkg.baseValue(i).resolve(), Package.symbol, sortedmap.entry or a sweep
+// (materializeSymbols or forceAll) to keep markers out of the program.
 //
 // Every selector that resolves to one of the three fields is reported
 // (reads, writes, ranges, address-taking), outside the audited functions in
@@ -41,13 +40,13 @@ var lazyReadAnalyzer = &analysis.Analyzer{
 
 var lazyTableFunctions = map[string]string{
 	// The accessors that fill placeholders, and their sweeps.
-	"Package.baseValue":          "the filling accessor for base slots: a nil slot of a lazy package is materialized here",
-	"Package.slotValue":          "raw slot read for filling accessors and thaw/putSlot only; reads shared descriptors until private storage exists, preserving nil for pending bindings",
-	"Package.ensureBaseValues":   "initializes private storage from shared descriptors; indexed bindings stay nil for the filling accessors, and the storage never escapes this package",
+	"Package.baseValue":          "pairs the slot read with its index so resolve can fill a missing private value",
+	"Package.slotValue":          "reads private slots for resolve, thaw and function lookups, using the descriptor on pages that cannot hold a rebind yet",
+	"Package.ensureBaseValues":   "allocates private storage without reading any slot",
 	"Package.symbol":             "the filling accessor for thawed bindings: replaces a lazyPending entry before returning it",
 	"Package.lookupRaw":          "fills an unmaterialized base slot through baseValue and returns a thawed table's lazyPending unchanged; its callers (lookup, get, getName) send lazyPending to lookupFill",
 	"Package.fillSymbol":         "the out-of-line fill behind Package.symbol: materializes one lazyPending binding",
-	"Package.fillBaseValue":      "the out-of-line fill behind Package.baseValue: materializes one nil base slot",
+	"Package.fillBaseValue":      "checks the descriptor on a miss from slotRead.resolve, caching shared values without settling a pending binding",
 	"sortedmap.Get":              "inlines the lazyPending check and calls sortedmap.entry to fill before returning",
 	"Package.materializeSymbols": "the forcing sweep over thawed bindings; each pending entry goes through Package.symbol",
 	"sortedmap.getString":        "Get's string-key arm: the same inlined lazyPending check and sortedmap.entry fill",
@@ -82,7 +81,7 @@ var lazyTableFunctions = map[string]string{
 	"sortedmap.emptyLike":     "reads the length only, to size a fresh table",
 	"Package.SymbolNames":     "reads keys only; a pending binding is a present name",
 	"Package.NumBindings":     "reads the length of the table only; a pending binding is a present name",
-	"Package.FunNamesByFID":   "reads each binding without filling it: a pending one (nil slot or lazyPending) is read from the lazy plan by lazyPackage.peekFun, never returned or stored",
+	"Package.FunNamesByFID":   "uses slotIdentity or lazyPackage.peekFun to inspect pending bindings without materializing them",
 	"Package.bindingIdentity": "reads one binding without filling it: a pending one (lazyPending) is read from the lazy plan by lazyPackage.peekFun, never returned or stored",
 	"Package.fidIndex":        "reads each binding without filling it: a pending one (lazyPending) is read from the lazy plan by lazyPackage.peekFun, never returned or stored",
 	"Package.fidNameLists":    "reads each binding without filling it, only when the package has no base: a pending one (lazyPending) is read from the lazy plan by lazyPackage.peekFun, never returned or stored",

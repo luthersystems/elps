@@ -14,6 +14,8 @@ import (
 // unpublished constructors. Field identity is resolved by go/types, so unrelated
 // fields with the same spelling are harmless. Local map/slice aliases are tracked
 // conservatively (flow-insensitively), including aliases passed to sort/slices.
+// Both lazyTable.slot and lazyTable.page expose writable storage. Report
+// the call because the caller can keep the pointer or slice and write later.
 // It does not follow aliases through helper calls or aggregate containers,
 // indirect calls, reflection or unsafe.
 // Read-only table types prevent raw table-backing aliases. Binding descriptors
@@ -34,12 +36,12 @@ var packageWriteFunctions = map[string]string{
 	"Package.Exports":                    "passes ensureWritable (which thaws a frozen package) before merging and sorting exports",
 	"Package.exportSorted":               "passes ensureWritable (which thaws a frozen package) before inserting a sorted export",
 	"Package.exportAll":                  "passes ensureWritable (which thaws a frozen package) before merging new names into the sorted exports",
-	"Package.putSlot":                    "calls ensureBaseValues before rebinding an existing frozen name in this VM's own slot and slotOverlay.funNames; shared descriptors and tables are never written",
+	"Package.putSlot":                    "rebinds an existing frozen name in this VM's own slot and function name overlay, leaving shared descriptors untouched",
 	"Package.setSlotFIDNames":            "writes this VM's own slotOverlay.fidNames and fidSpare of a frozen package (called from slotFunWrite); shared tables are never written",
 	"Package.putNew":                     "binds a name the shared index lacks in this VM's own slotOverlay.bindings of a frozen package; shared descriptors and tables are never written",
 	"Package.slotFunWrite":               "writes this VM's own slotOverlay.funNames and fidNames of a frozen package (called from putSlot and putNew); shared tables are never written",
 	"Package.slotsForWrite":              "allocates this VM's own slotOverlay of a frozen package on its first write (called from the overlay writers above); shared tables are never written",
-	"Package.ensureBaseValues":           "allocates private slot storage and copies shared references from immutable descriptors on the first fill or write; never lends or writes the descriptor backing",
+	"Package.ensureBaseValues":           "allocates private slots for this VM only, leaving the shared descriptors untouched",
 	"Package.thaw":                       "the only builder of private tables from a frozen base; reached only through ensureWritable",
 	"NewPackage":                         "constructs an unpublished unfrozen package",
 	"Package.reserve":                    "replaces the empty tables of a package that has no binding, no base and no lazy plan with presized empty ones; frozen and lazy packages are left untouched",
@@ -47,7 +49,7 @@ var packageWriteFunctions = map[string]string{
 	"templatePlan.instantiateEager":      "constructs private VM packages before registry publication",
 	"templatePlan.instantiateLazy":       "constructs private VM package shells before registry publication",
 	"Package.fillSymbol":                 "replaces a lazyPending binding with its materialized value (the out-of-line half of Package.symbol); the binding is unchanged from the program's view",
-	"Package.fillBaseValue":              "calls ensureBaseValues before filling this VM's own nil slot (the out-of-line half of Package.baseValue); shared descriptors and tables are never written",
+	"Package.fillBaseValue":              "caches a shared pointer or fills a pending binding only in this VM's private table, leaving shared descriptors untouched",
 	"templateCompiler.packageDescriptor": "constructs a fresh base before template publication",
 	"packageBase.publish":                "records the checked-build fingerprint before publication",
 }
@@ -270,6 +272,14 @@ func checkPackageWrites(pass *analysis.Pass, node ast.Node) {
 			}
 			mutates := false
 			switch fn.Pkg().Path() {
+			case lispPkgPath:
+				switch fn.Name() {
+				case "set", "slot", "page", "addPage", "init", "initFlat":
+					if recv := fn.Signature().Recv(); recv != nil {
+						t := packageNamedType(recv.Type())
+						mutates = t != nil && t.Obj() == fn.Pkg().Scope().Lookup("lazyTable")
+					}
+				}
 			case "sort":
 				switch fn.Name() {
 				case "Sort", "Stable", "Slice", "SliceStable", "Strings", "Ints", "Float64s", "Swap":
@@ -282,7 +292,7 @@ func checkPackageWrites(pass *analysis.Pass, node ast.Node) {
 				}
 			}
 			if mutates {
-				if sel, ok := n.Fun.(*ast.SelectorExpr); ok {
+				if sel, ok := ast.Unparen(n.Fun).(*ast.SelectorExpr); ok {
 					if selection := pass.TypesInfo.Selections[sel]; selection != nil && selection.Kind() == types.MethodVal {
 						report(sel.X)
 						break

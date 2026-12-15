@@ -1,6 +1,7 @@
 package libjson
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -537,6 +538,44 @@ func TestDumpDoesNotAliasAPooledBuffer(t *testing.T) {
 		"a later dump wrote through a slice an earlier caller still holds")
 }
 
+// Exercise buffer reuse directly so the test does not depend on which
+// encoder sync.Pool returns after a collection.
+func TestEncoderTakeBytes(t *testing.T) {
+	const doc = `{"id":1}`
+	atLimit := doc + strings.Repeat(" ", encoderCopyLimit-len(doc))
+	for _, tc := range []struct {
+		name     string
+		doc      string
+		capacity int
+		native   bool
+		reuse    bool
+	}{
+		{"plain", doc, 16, false, true},
+		{"at copy limit", atLimit, 2 * encoderCopyLimit, false, true},
+		{"above copy limit", atLimit + " ", 2 * encoderCopyLimit, false, false},
+		{"native", doc, 16, true, false},
+		{"small native after large document", doc, 4096, true, true},
+		{"oversized", doc, encoderBufferRetentionLimit + 1, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			enc := encoder{buf: *bytes.NewBuffer(make([]byte, 0, tc.capacity)), wroteNative: tc.native}
+			enc.buf.WriteString(tc.doc)
+			first := &enc.buf.Bytes()[0]
+			got := enc.takeBytes()
+			if tc.reuse {
+				require.Positive(t, enc.buf.Cap())
+			} else {
+				require.Zero(t, enc.buf.Cap())
+				require.Same(t, first, &got[0])
+				require.Equal(t, len(got), cap(got))
+			}
+			enc.buf.Reset()
+			enc.buf.WriteString(`{"id":2}`)
+			require.Equal(t, tc.doc, string(got))
+		})
+	}
+}
+
 // TestEncoderPoolConcurrent is the guard the -race build needs in order to say
 // anything about the encoder pool.
 //
@@ -546,29 +585,27 @@ func TestDumpDoesNotAliasAPooledBuffer(t *testing.T) {
 // two goroutines holding the same encoder, and it shows up as one document's
 // bytes appearing inside another's, not as a crash.
 //
-// Both escape routes are covered because they differ: Dump DONATES its buffer
-// (donateBuffer, so the pooled encoder must be left with none of it) while
-// dumpString COPIES into a string (so the buffer is recycled while the caller
-// keeps a copy).  A bug in either -- putting an encoder back while its array
-// is still reachable by the caller -- lets a later document write over bytes
-// someone else is still reading.
-//
-// Red-proof: deleting the `enc.buf = bytes.Buffer{}` line in donateBuffer
-// fails this with corrupted documents under -race.
+// Both byte and string results must survive reuse of the same buffer.
 func TestEncoderPoolConcurrent(t *testing.T) {
 	const goroutines = 8
 	const iterations = 200
 
 	// Distinct payload per goroutine, each big enough to grow a buffer past
 	// its initial size, so a shared buffer corrupts a comparison rather than
-	// coincidentally matching.
+	// coincidentally matching.  Odd goroutines write documents over
+	// encoderCopyLimit, so Dump's transfer path (hand over the array, leave
+	// the encoder an empty buffer) races the copy path under -race too.
 	payload := func(g int) (*lisp.LVal, string, string) {
+		pad := "padding-padding"
+		if g%2 == 1 {
+			pad = strings.Repeat("p", encoderCopyLimit/24+64)
+		}
 		m := lisp.SortedMap()
 		var want strings.Builder
 		want.WriteByte('{')
 		for i := range 24 {
 			k := fmt.Sprintf("g%02d-key-%02d", g, i)
-			v := fmt.Sprintf("g%02d-value-%02d-padding-padding", g, i)
+			v := fmt.Sprintf("g%02d-value-%02d-%s", g, i, pad)
 			m.MapSetString(k, lisp.String(v))
 			if i > 0 {
 				want.WriteByte(',')
@@ -587,7 +624,7 @@ func TestEncoderPoolConcurrent(t *testing.T) {
 			defer wg.Done()
 			v, wantBytes, wantString := payload(g)
 			for range iterations {
-				// The donating path.
+				// Byte result.
 				b, err := Dump(v, false)
 				if err != nil {
 					errs <- fmt.Sprintf("goroutine %d: Dump: %v", g, err)
@@ -597,7 +634,7 @@ func TestEncoderPoolConcurrent(t *testing.T) {
 					errs <- fmt.Sprintf("goroutine %d: Dump returned another goroutine's bytes:\n got %s\nwant %s", g, b, wantBytes)
 					return
 				}
-				// The copying path.
+				// String result.
 				s, err := DefaultSerializer().dumpString(v, false)
 				if err != nil {
 					errs <- fmt.Sprintf("goroutine %d: dumpString: %v", g, err)

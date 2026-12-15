@@ -92,8 +92,7 @@ type encoder struct {
 	legacyNatives bool
 
 	// nestedDeep and wroteNative record the two ways the bytes this encoder
-	// produces can fall outside what it is able to vouch for.  Both are read
-	// once, by loadableBytes, after the document is finished.
+	// produces can fall outside what it is able to vouch for. See loadableBytes.
 	nestedDeep  bool
 	wroteNative bool
 
@@ -394,25 +393,20 @@ func (g encodeGuard) leave(v *lisp.LVal) {
 // is already at the right size after the first document of a given shape, so
 // in steady state the growth is free.
 //
-// No caller can observe the reuse.  A path whose result is a string
-// (Serializer.dumpString) converts the buffer, which copies; a path whose
-// result is a []byte the caller keeps (Serializer.dump) donates the array and
-// puts the encoder back with an empty one.  See donateBuffer for why those two
-// differ.
+// A string result copies the buffer. For byte results, takeBytes decides
+// whether to keep the buffer for the next document.
 var encoderPool = sync.Pool{
 	New: func() any { return &encoder{} },
 }
 
-// encoderBufferRetentionLimit is the largest buffer an encoder may carry back
-// into the pool.
-//
-// sync.Pool already bounds retention in time -- its contents are dropped
-// within two GC cycles -- so this only bounds the worst case in space: one
-// buffer per P between collections.  The limit is set above the ~295 KB
-// response BenchmarkEncodeOwnMessageLarge models, because that row exists to
-// show a saving that SCALES and dropping the buffer at that size would leave
-// it out of the win.  A document larger than this is by definition rare, and
-// re-growing its buffer is a smaller cost than pinning megabytes per P.
+// A byte result only benefits from a copy if the next dump reuses the
+// buffer. Cap the extra allocation in case GC evicts it before then.
+// See BenchmarkDumpPlainLargeGC.
+const encoderCopyLimit = 64 << 10
+
+// String results always need a copy, so their buffers are worth reusing
+// even above encoderCopyLimit. Bound how much one dump can leave in the
+// pool between collections.
 const encoderBufferRetentionLimit = 1 << 20
 
 func getEncoder(stringNums bool) *encoder {
@@ -453,25 +447,22 @@ func (enc *encoder) bytes() []byte {
 	return enc.buf.Bytes()
 }
 
-// donateBuffer hands the output array to the caller and leaves the encoder
-// holding an empty buffer, so the encoder can still go back to the pool
-// without the caller's bytes going with it.
+// takeBytes gives the caller its own bytes. Copy small documents so the
+// next dump can write each key and value without growing the buffer again.
+// Transfer larger documents directly to avoid a second full-size allocation.
 //
-// The alternative -- keep the grown buffer for the next document and give the
-// caller a copy -- is what the string path does, and it is the better trade
-// THERE because the string has to be allocated anyway.  On this path it was
-// measured and is not: a copy is a whole extra document's worth of bytes, and
-// it only pays for itself if the recycled buffer survives to be reused.  For
-// the documents where recycling would save the most -- the large ones -- it
-// does not, because a process allocating hundreds of KB per encode collects
-// often and sync.Pool is emptied at every GC.  Measured on
-// BenchmarkEncodeOwnMessageLarge (a ~295 KB response), copying cost +1.6%
-// B/op against base; donating costs nothing and keeps the pooled encoder
-// struct.
-func (enc *encoder) donateBuffer() []byte {
+// A native can fill the buffer in one write, so reuse saves little. Copy
+// a small native result only to avoid tying it to a much larger array.
+// Skip the copy if putEncoder would discard the buffer.
+func (enc *encoder) takeBytes() []byte {
 	b := enc.buf.Bytes()
+	if len(b) <= encoderCopyLimit && cap(b) <= encoderBufferRetentionLimit &&
+		(!enc.wroteNative || len(b) < cap(b)/2) {
+		return bytes.Clone(b)
+	}
 	enc.buf = bytes.Buffer{}
-	return b
+	// The spare capacity can contain bytes from an earlier document.
+	return b[:len(b):len(b)]
 }
 
 // encode serializes v, the root of a document.  It is the entry point for a
