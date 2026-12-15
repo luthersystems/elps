@@ -72,6 +72,7 @@ var lazyTableFunctions = map[string]string{
 	"admitPackage":                       "reads symbols only when the package has neither a base nor a lazy link; otherwise goes through symbolTable; writes a fresh table",
 	// Writers, and readers of keys or length only.
 	"sortedmap.Set":           "writes an entry after discardPending; reads no value",
+	"sortedmap.setString":     "Set's string-key arm: writes an entry after discardPending; reads no value",
 	"sortedmap.Del":           "deletes an entry after discardPending; reads no value",
 	"sortedmap.Len":           "reads the length only; a pending entry is a present key",
 	"sortedmap.Keys":          "reads keys only; a pending entry is a present key",

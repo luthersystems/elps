@@ -610,8 +610,16 @@ func (d *typedDecoder) object(depth int) (*lisp.LVal, error) {
 		}
 		// s aliases scratch the value below may reuse.
 		prev = append(prev[:0], s...)
-		k, err := d.key(prev)
-		if err != nil {
+		// An ordinary name (no '~' tag) is a string key, and the map keeps
+		// only its spelling, so it is set through MapSetString without
+		// building a String value per member.  A tagged name goes through
+		// key, which may make a symbol or keyword.
+		var k *lisp.LVal
+		var name string
+		plain := len(prev) == 0 || prev[0] != '~'
+		if plain {
+			name = string(prev)
+		} else if k, err = d.key(prev); err != nil {
 			return nil, err
 		}
 		if err = d.expect(':'); err != nil {
@@ -621,7 +629,13 @@ func (d *typedDecoder) object(depth int) (*lisp.LVal, error) {
 		if err != nil {
 			return nil, err
 		}
-		if r := m.MapSetLVal(k, v); r.IsError() {
+		var r *lisp.LVal
+		if plain {
+			r = m.MapSetString(name, v)
+		} else {
+			r = m.MapSetLVal(k, v)
+		}
+		if r.IsError() {
 			return nil, d.errorf("%s", r.Str)
 		}
 		size++
