@@ -405,6 +405,17 @@ var hostDefaults = map[*langBuiltin]bool{}
 // checked when they run.  The definers (defun, defmacro, defconst, deftype)
 // are classed as writes anyway, so a stable function that defines a
 // global is refused at the definer, where the message makes sense.
+// LangEffect returns the effect class of the builtin, macro or special
+// operator registered as lisp:name, and whether package lisp registers one
+// by that name with a class.  It exists for static checks, such as the
+// linter's stable-mutation, that must know which calls a stable function
+// would be refused without running it.  A host's own builtins are not
+// here: their class is on their definitions (WithEffect).
+func LangEffect(name string) (Effect, bool) {
+	e, ok := langEffects[name]
+	return e, ok
+}
+
 var langEffects = map[string]Effect{
 	// Arithmetic, comparison and predicates.
 	"*": EffectPure, "+": EffectPure, "-": EffectPure, "/": EffectPure,
