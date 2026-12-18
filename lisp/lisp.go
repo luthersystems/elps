@@ -984,6 +984,7 @@ func newCapturedBuiltin(spec CapturedFun) *LVal {
 		fid: spec.FID, pkg: spec.Package,
 		captures: &data.captures, builtin: data.captures.call,
 		positional: positionalShape(spec.Formals),
+		effect:     spec.Effect,
 	}
 	data.value = LVal{
 		Type:   LFun,

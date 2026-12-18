@@ -38,6 +38,12 @@ type CapturedFun struct {
 	// Name prints #<builtin>, as any Go function does.  A Name must be
 	// valid UTF-8 with no space, control character or '>'.
 	Name string
+	// Effect is the function's effect class, which decides whether a
+	// stable call may call it (LEnv.CallStable).  The zero value,
+	// EffectUnclassified, is refused there.  A value one constructor makes
+	// at run time is never registered, so this field is the only place its
+	// class can come from.
+	Effect Effect
 }
 
 // NewCapturedFun returns the function value that spec describes.  It

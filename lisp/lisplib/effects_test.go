@@ -65,3 +65,25 @@ func TestLibraryEffectsRefuseMutation(t *testing.T) {
 		assert.Equal(t, lisp.CondImpureCall, v.Str, "%s: %v", src, v)
 	}
 }
+
+// TestLibraryFunctionValuesAreClassified checks the Go function values the
+// standard library makes at run time: validators and Lisp record types and
+// objects run in a stable call.
+func TestLibraryFunctionValuesAreClassified(t *testing.T) {
+	env := lisp.NewEnv(nil)
+	env.Runtime.Reader = parser.NewReader()
+	require.True(t, lisp.InitializeUserEnv(env).IsNil())
+	require.True(t, lisplib.LoadLibrary(env).IsNil())
+	require.True(t, env.InPackage(lisp.String(lisp.DefaultUserPackage)).IsNil())
+	setup := env.LoadString("setup", `
+		(set 'positive-int (s:make-validator "positive-int" s:int (s:gt 0)))
+		(set 'point (s:make-record "point" (s:has-key "x" s:int)))`)
+	require.False(t, setup.IsError(), "%v", setup)
+	f := env.LoadString("test", `(stable (lambda ()
+		(let ([p (point :x 3)])
+			(list (p 'x) (s:validate positive-int 5)))))`)
+	require.False(t, f.IsError(), "%v", f)
+	v, err := env.CallStable(f)
+	require.NoError(t, err)
+	assert.False(t, v.IsError(), "%v", v)
+}

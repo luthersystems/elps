@@ -641,6 +641,7 @@ Each builtin carries an effect class:
 | `EffectLogs` | Writes a log or trace only | Yes |
 | `EffectMutates` | Mutates a value or binding | No |
 | `EffectWrites` | Changes global, runtime or host state | No |
+| `EffectChecked` | Refuses its own state changes while `Runtime.InStable` is true | Yes |
 
 Every core and standard library builtin is classified. A host classifies its
 own builtins with `lisp.WithEffect` before it registers them, or with
@@ -661,6 +662,26 @@ a promise about the Go code, and elps cannot check it: a builtin classed
 
 `WithEffect` wraps the definition, as `DropsArgList` and `FreeKeywords` do,
 and composes with both in any order. The outermost class wins.
+
+A Go function value made at run time is never registered, so it needs its
+class where it is made. Set `CapturedFun.Effect`, or call `lisp.FunEffect`
+on a value from `FunInPackage` before it is shared. A host validator from
+`libschema.NewValidator` is unclassified for the same reason.
+
+Use `EffectChecked` for an object whose one function value both reads and
+writes, chosen by a message, such as a storage index that answers `'get`
+and `'put`. A class per builtin cannot tell those calls apart, so the object
+checks the message itself:
+
+```go
+case "put":
+	if env.Runtime.InStable() {
+		return env.ImpureCall("store 'put")
+	}
+```
+
+`LEnv.ImpureCall` returns the guard's own error, so the catch forms let it
+through in the same way.
 
 A durable codec does not save the mark. A stable closure that a host saves
 and restores comes back unmarked, and `CallStable` refuses it until the

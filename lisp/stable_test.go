@@ -229,6 +229,7 @@ func TestEffectStable(t *testing.T) {
 		lisp.EffectLogs:         true,
 		lisp.EffectMutates:      false,
 		lisp.EffectWrites:       false,
+		lisp.EffectChecked:      true,
 	} {
 		assert.Equal(t, want, e.Stable(), e.String())
 		assert.NotEmpty(t, e.String())
@@ -308,4 +309,58 @@ func TestSetBuiltinEffectReachesCalls(t *testing.T) {
 	require.True(t, env.Runtime.Registry.SetBuiltinEffect(env.Runtime.Package.Name, "host-unclassified", lisp.EffectLogs))
 	mustLoad(t, env, `(call-stable f)`)
 	assert.Equal(t, 1, *writes)
+}
+
+// TestCheckedBuiltin checks the EffectChecked contract with a host object
+// that answers 'get and 'put: it runs inside a stable call, refuses its
+// own 'put there with LEnv.ImpureCall, and that refusal behaves as the
+// guard's.
+func TestCheckedBuiltin(t *testing.T) {
+	env, _ := stableEnv(t)
+	store := map[string]*lisp.LVal{}
+	obj := lisp.NewCapturedFun(lisp.CapturedFun{
+		Package: lisp.DefaultUserPackage, FID: "store-object", Name: "store",
+		Formals: lisp.Formals("op", lisp.VarArgSymbol, "args"),
+		Effect:  lisp.EffectChecked,
+		Eval: func(env *lisp.LEnv, args, _ *lisp.LVal) *lisp.LVal {
+			switch args.Cells[0].Str {
+			case "get":
+				if v, ok := store[args.Cells[1].Str]; ok {
+					return v
+				}
+				return lisp.Nil()
+			case "put":
+				if env.Runtime.InStable() {
+					return env.ImpureCall("user:store 'put")
+				}
+				store[args.Cells[1].Str] = args.Cells[2]
+				return lisp.Nil()
+			}
+			return env.Errorf("unknown op")
+		},
+	})
+	require.False(t, obj.IsError(), "%v", obj)
+	require.False(t, env.PutGlobal(lisp.Symbol("store"), obj).IsError())
+	mustLoad(t, env, `(store 'put "a" 1)
+		(set 'get-a (stable (lambda () (store 'get "a"))))
+		(set 'put-b (stable (lambda () (ignore-errors (store 'put "b" 2)))))`)
+	assert.Equal(t, "1", mustLoad(t, env, `(call-stable get-a)`).String())
+	requireImpure(t, load(t, env, `(call-stable put-b)`))
+	assert.NotContains(t, store, "b")
+}
+
+// TestFunEffect checks that a Go function value built at run time is
+// refused in a stable call until FunEffect classifies it.
+func TestFunEffect(t *testing.T) {
+	env, _ := stableEnv(t)
+	mk := func() *lisp.LVal {
+		return lisp.FunInPackage(lisp.DefaultUserPackage, "made", lisp.Formals(),
+			func(*lisp.LEnv, *lisp.LVal) *lisp.LVal { return lisp.Int(7) })
+	}
+	require.False(t, env.PutGlobal(lisp.Symbol("made"), mk()).IsError())
+	mustLoad(t, env, `(set 'f (stable (lambda () (made))))`)
+	requireImpure(t, load(t, env, `(call-stable f)`))
+	require.False(t, env.PutGlobal(lisp.Symbol("made"), lisp.FunEffect(mk(), lisp.EffectPure)).IsError())
+	assert.Equal(t, "7", mustLoad(t, env, `(call-stable f)`).String())
+	assert.Equal(t, lisp.Int(3), lisp.FunEffect(lisp.Int(3), lisp.EffectPure), "a non-function is returned as is")
 }

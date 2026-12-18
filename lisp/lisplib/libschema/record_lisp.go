@@ -396,6 +396,9 @@ func builtinMakeRecord(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 		Formals:  lisp.Formals(lisp.VarArgSymbol, "fields"),
 		Captures: tcaps,
 		Eval:     evalLispType,
+		// Calling the type builds a new object and runs its Lisp :check,
+		// which is checked as it runs.
+		Effect: lisp.EffectPure,
 	})
 	if t.IsError() {
 		return t

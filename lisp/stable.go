@@ -82,6 +82,14 @@ const (
 	// EffectWrites builtins change state outside any value: global
 	// bindings, packages, counters, the host's ledger, a random stream.
 	EffectWrites
+	// EffectChecked builtins run inside a stable call and refuse their own
+	// state changes: while Runtime.InStable reports true they raise
+	// LEnv.ImpureCall instead of mutating or writing.  It exists for an
+	// object whose one function value both reads and writes, chosen by a
+	// message argument, such as a host's storage index answering 'get and
+	// 'put.  A per-builtin class cannot tell those calls apart, so the
+	// builtin checks the message itself.
+	EffectChecked
 )
 
 var effectNames = [...]string{
@@ -91,6 +99,7 @@ var effectNames = [...]string{
 	EffectLogs:         "logs",
 	EffectMutates:      "mutates",
 	EffectWrites:       "writes",
+	EffectChecked:      "checked",
 }
 
 // String returns the class's name.
@@ -102,9 +111,9 @@ func (e Effect) String() string {
 }
 
 // Stable reports whether a builtin of class e may run inside
-// LEnv.CallStable: pure, reads or logs.
+// LEnv.CallStable: pure, reads, logs or checked.
 func (e Effect) Stable() bool {
-	return e == EffectPure || e == EffectReads || e == EffectLogs
+	return e == EffectPure || e == EffectReads || e == EffectLogs || e == EffectChecked
 }
 
 // CondImpureCall is the condition a builtin call raises when a stable
@@ -218,8 +227,34 @@ func builtinImpureCall(env *LEnv, _ *LVal) *LVal {
 			name = n
 		}
 	}
+	return env.ImpureCall(name)
+}
+
+// ImpureCall returns the impure-call error the guard raises, for what, the
+// name of the call refused: "pkg:name", or "pkg:name 'put" for one message
+// of an object.  An EffectChecked builtin returns it, instead of changing
+// state, while Runtime.InStable reports true.  The error is the guard's own,
+// so the catch forms let it through in the same way.
+func (env *LEnv) ImpureCall(what string) *LVal {
 	return env.ErrorConditionf(CondImpureCall,
-		"%s may change state, so a stable function cannot call it", name)
+		"%s may change state, so a stable function cannot call it", what)
+}
+
+// FunEffect gives v, a Go function value its caller has just built with
+// FunInPackage, FunInPackageDoc or Fun, the effect class e, and returns v.
+// A function value made at run time is not registered, so nothing else
+// classifies it, and an unclassified one is refused in a stable call.  Call
+// it before the value is shared: it changes v's function data.  It does
+// nothing to a value that is not a Go function.  A CapturedFun takes its
+// class in its Effect field instead.
+func FunEffect(v *LVal, e Effect) *LVal {
+	if v == nil || v.Type != LFun {
+		return v
+	}
+	if fd := v.funData(); fd != nil && fd.builtin != nil && !fd.shared {
+		fd.effect = e //elps:mutates the function data of a value the caller just built, before it is shared
+	}
+	return v
 }
 
 // isImpureCall reports whether error val is an impure-call that the catch

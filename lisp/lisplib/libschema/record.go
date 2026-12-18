@@ -203,6 +203,9 @@ func newLispObject(desc *recordDesc, caps *lisp.LVal) *lisp.LVal {
 		Formals:  objectFormals(),
 		Captures: caps,
 		Eval:     evalLispObject,
+		// An object call reads a field or runs a Lisp method, which is
+		// checked as it runs.  s:set-field! is its own builtin.
+		Effect: lisp.EffectPure,
 	})
 }
 

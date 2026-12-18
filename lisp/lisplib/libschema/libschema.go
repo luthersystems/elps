@@ -640,6 +640,9 @@ func newCapturedValidator(env *lisp.LEnv, formals, captures *lisp.LVal, fn func(
 		Formals:  formals,
 		Captures: captures,
 		Eval:     fn,
+		// A validator only inspects its argument; its constraints are
+		// validators or Lisp functions, which are checked as they run.
+		Effect: lisp.EffectPure,
 	}))
 }
 
@@ -715,6 +718,12 @@ func markValidator(fun *lisp.LVal) *lisp.LVal {
 // single runtime to count in.  Its name therefore depends on process history.
 // Build per-VM validators with NewValidatorEnv instead when the name must be
 // deterministic.
+//
+// STABLE CALLS: the validator has no effect class, so a stable function
+// (lisp.LEnv.CallStable) may not call it, because elps cannot see what fn
+// does.  When fn only inspects its argument, classify the result before
+// sharing it: lisp.FunEffect(NewValidator(formals, fn), lisp.EffectPure).
+// The same holds for NewValidatorEnv.
 func NewValidator(formals *lisp.LVal, fn lisp.LBuiltin) *lisp.LVal {
 	// Copy the caller's formals: see RUNTIME SCOPE above.  This is done at
 	// the exported boundary only.  The package-internal callers of
