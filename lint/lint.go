@@ -985,6 +985,8 @@ func DefaultAnalyzers() []*Analyzer {
 		AnalyzerTestOutsideTestFile,
 		AnalyzerComparatorMutation,
 		AnalyzerIterationMutation,
+		AnalyzerStableMutation,
+		AnalyzerStableMutableGlobal,
 		AnalyzerUnnecessaryProgn,
 		AnalyzerWithCleanupForms,
 		AnalyzerUndefinedSymbol,

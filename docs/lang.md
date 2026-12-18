@@ -565,6 +565,160 @@ multiple arguments can be defined by using the anonymous argument symbols `%1`,
 (expr (reverse 'list %&rest))  ; evaluates to (lambda (&rest %&rest) (reverse 'list %&rest))
 ```
 
+### Stable functions
+
+`(stable f)` marks a function as one that changes nothing. A host that sees
+the mark may call the function more than once in one transaction and reuse
+the answers, for example to filter a page of results once per element. The
+mark is checked when the host calls the function through `LEnv.CallStable`
+(see `docs/embed.md`, "Stable callbacks"), and when a builtin calls it as a
+callback (see "Stable callbacks of the builtins" below). Called directly, a
+stable function behaves as `f` does.
+
+```lisp
+(set 'visible? (stable (lambda (doc) (not (get doc "deleted")))))
+(stable? visible?)  ; true
+```
+
+Inside a stable call, these are allowed:
+
+| Allowed | Examples |
+|---------|----------|
+| Computing a new value | `+`, `assoc`, `map`, `sorted-map`, `concat` |
+| Reading state, the ledger included | `get`, a host's read builtin |
+| Logging and tracing | `debug-print`, a host's log builtin |
+| Raising an error | `error`, a failed `assert` |
+
+These raise `impure-call`, and the builtin does not run:
+
+| Refused | Examples |
+|---------|----------|
+| Mutating any value or binding | `assoc!`, `append!`, `set!`, `stable-sort`, `elpspath:?set!` |
+| Changing global or host state | `set`, `defun`, `json:use-string-numbers`, a ledger write |
+| Taking a name from the runtime's symbol counter | `gensym` (except while a macro expands), `curry-function`, `trace`, the `s:` validator constructors such as `s:gt` |
+| A host builtin the host has not classified | |
+
+A macro used inside a stable function may call `gensym` while it expands,
+to name a temporary of its expansion. The code the expansion runs may not.
+
+The rule is strict. A stable function may not mutate even a value it made
+itself. Use the copying form instead: `assoc` for `assoc!`, `append` for
+`append!`, and a `let` binding for `set!`.
+
+```lisp
+;; refused: assoc! changes the document the caller passed in
+(stable (lambda (doc) (assoc! doc "seen" true) doc))
+
+;; allowed: assoc returns a new map
+(stable (lambda (doc) (assoc doc "seen" true)))
+```
+
+The check follows calls. A Lisp function that a stable function calls, and
+the callback of a `map` or `foldl` inside it, are checked call by call, so
+neither needs its own mark. Composing stable functions gives a stable
+function.
+
+`impure-call` reports a broken promise, so the forms that swallow errors let
+it through: `ignore-errors`, `try` and a catch-all `condition` handler do not
+catch it, and an error from a `with-cleanup` cleanup form does not replace
+it. That holds outside the stable call too, for example around a `map` whose
+stable callback was refused. An `impure-call` a program raises itself with
+`error` is an ordinary error outside a stable call. A `handler-bind` binding that names `impure-call` catches it. The
+refused builtin did not run, so nothing needs undoing. `define-condition`
+cannot name `impure-call`.
+
+#### Stable callbacks of the builtins
+
+A comparator, key function or predicate that changes state breaks the
+builtin that calls it, and without an error. A comparator that counts its
+calls, or appends to a list, gives a sort order that depends on how many
+comparisons the sort made. Mark the callback stable and the builtin checks
+it: a call it makes to a refused builtin raises `impure-call` at that call.
+
+These builtins check a stable callback: `map`, `foldl`, `foldr`, `select`,
+`reject`, `all?`, `any?`, `stable-sort` (the comparator and the key
+function), `insert-sorted` (the same two) and `search-sorted`. A record's
+`:check` function is checked too (see the schema package), so a check
+cannot change the object or anything else while it checks.
+
+```lisp
+;; impure-call: set! in a stable comparator
+(stable-sort (stable (lambda (a b) (set! n (+ n 1)) (< a b))) xs)
+
+;; unmarked: runs as before, with no check
+(stable-sort (lambda (a b) (set! n (+ n 1)) (< a b)) xs)
+```
+
+The builtin still calls the callback every time. elps reuses no answers:
+only the host knows when the data a callback reads has changed. An unmarked
+callback runs exactly as before. `funcall`, `apply` and a direct call run a
+stable function unchecked, as the call form does.
+
+#### Stable is not pure
+
+A pure function gives the same answer for the same arguments, always. A
+stable function does not promise that. It may read the ledger, so its answer
+can change when the data it reads changes. What it promises is narrower: a
+call changes nothing that outlives it. So calling it twice, or once and
+reusing the answer, leaves the program in the same state.
+
+That is why reusing an answer is the host's decision, not elps's. elps
+cannot tell when the data a stable function read has changed. The host can.
+substrate, for example, keeps the answers of `utils:memoize-wrap` over a
+stable function until the transaction writes, and then starts again.
+
+The host sees ledger writes. It does not see Lisp globals change. A stable
+function that reads a global the program later sets gives a reused answer
+that is out of date, with no error. Pass such a value as an argument instead,
+so it is part of what the host keys the answer on:
+
+```lisp
+;; risky: a cached answer keeps the old rate after (set! rate ...)
+(defun price (x) (* x rate))
+(set 'price-cached (stable price))
+
+;; safe: the rate is an argument
+(defun price (x rate) (* x rate))
+```
+
+#### When to mark a function stable
+
+Mark a function stable when all of these hold:
+
+- it is called often with the same arguments, so reusing answers saves work;
+- it only reads and computes: it builds new values rather than changing
+  the ones it was given;
+- it reads no global that the program changes.
+
+Permission checks, lookups and filters fit. A function that writes, records
+an audit entry or counts calls does not, and its mark would only make every
+such call fail with `impure-call`.
+
+To make an existing function stable, replace each mutating call with its
+copying form. The most common change is `assoc!` to `assoc`:
+
+```lisp
+;; before: refused in a stable call
+(defun add-flag (doc) (assoc! doc "flag" true) doc)
+
+;; after
+(defun add-flag (doc) (assoc doc "flag" true))
+```
+
+A stable function keeps its mark when a host saves it and loads it again,
+for example across a defflow await.
+
+#### Mistakes the linter finds
+
+Two lint checks find the stable mistakes in source, before the code runs:
+
+| Check | Finds |
+|-------|-------|
+| `stable-mutation` (error) | A call inside a stable function that a stable call refuses, such as `assoc!` or `set` |
+| `stable-mutable-global` (warning) | A stable function that reads a global the file changes with `set!` |
+
+A host can add checks for its own builtins. See `docs/lint-checks.md`.
+
 ## Macros
 
 A macro is a special function which receives unevaluated arguments (values are
@@ -3028,7 +3182,7 @@ define a hierarchy from the root down: `(define-condition 'storage-error
 parent a condition already has does nothing. Giving it a different one is an
 error, as are giving a parent to a condition that already has children
 (`error` has `argument-error`, `match-error` and `record-error`), a chain more than 64 deep, and any definition
-that names `condition` or `internal-panic`. The hierarchy belongs to the runtime: a definition made
+that names `condition`, `internal-panic` or `impure-call`. The hierarchy belongs to the runtime: a definition made
 while a template is built is in every VM forked from the template, and one
 made in a VM is seen by no other VM. A definition does not change how an
 error renders.

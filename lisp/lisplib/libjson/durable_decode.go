@@ -313,7 +313,7 @@ func (d *durableDecoder) index() (int, error) {
 
 func (d *durableDecoder) tagged(depth int) (*lisp.LVal, error) {
 	var tag string
-	for _, t := range [...]string{tagList, tagArray, tagTagged, tagObj, tagRef, tagNative, tagFn, tagBuiltin, tagView, tagLit, tagError, tagClosure, tagEnv, tagCode} {
+	for _, t := range [...]string{tagList, tagArray, tagTagged, tagObj, tagRef, tagNative, tagFn, tagBuiltin, tagView, tagLit, tagError, tagClosure, tagEnv, tagCode, tagStable} {
 		if bytes.HasPrefix(d.b[d.i:], []byte(`"`+t+`",`)) {
 			tag = t
 			break
@@ -337,6 +337,8 @@ func (d *durableDecoder) tagged(depth int) (*lisp.LVal, error) {
 		v, err = d.function()
 	case tagBuiltin:
 		v, err = d.builtin()
+	case tagStable:
+		v, err = d.stableFunction(depth)
 	case tagObj:
 		v, err = d.objectDef(depth, pos)
 	case tagLit:
@@ -615,6 +617,12 @@ func (d *durableDecoder) objectDef(depth int, pos position) (*lisp.LVal, error) 
 		d.define(v)
 		d.emptyObjs = append(d.emptyObjs, v)
 	} else {
+		// The encoder writes the stable wrapper around a function's
+		// object, never as the object: the object is the function data a
+		// stable copy shares with the unmarked function (tagStable).
+		if bytes.HasPrefix(d.b[d.i:], []byte(`["`+tagStable+`",`)) {
+			return nil, d.errorf("an object cannot be a %s function; the wrapper goes around the object", tagStable)
+		}
 		if pos == posFrame || pos == posCode {
 			d.pos = pos
 		}
@@ -683,7 +691,33 @@ func (d *durableDecoder) function() (*lisp.LVal, error) {
 	if f.Package() != pkgName {
 		return nil, d.errorf("function %s: the global holds a function of package %s", name, f.Package())
 	}
-	return f, nil
+	// The global may hold a stable copy of the function that was saved:
+	// the encoder names a function by its data, which a stable copy
+	// shares.  Only a ~#stable wrapper gives a mark, so the name alone
+	// loads unmarked (tagStable).
+	return lisp.UnmarkStable(f), nil
+}
+
+// stableFunction reads the function after "~#stable" and returns it marked
+// stable, as (stable f) would.  Anything but a regular function is refused:
+// the encoder wraps nothing else, so another value means a corrupt or
+// forged document.
+func (d *durableDecoder) stableFunction(depth int) (*lisp.LVal, error) {
+	if err := d.depth(depth); err != nil {
+		return nil, err
+	}
+	if bytes.HasPrefix(d.b[d.i:], []byte(`["`+tagStable+`",`)) {
+		return nil, d.errorf("%s inside %s", tagStable, tagStable)
+	}
+	f, err := d.value(depth + 1)
+	if err != nil {
+		return nil, err
+	}
+	marked := lisp.MarkStable(f)
+	if marked == nil {
+		return nil, d.errorf("%s wraps a %v, not a regular function", tagStable, f.Type)
+	}
+	return marked, nil
 }
 
 // builtin reads ["PKG","NAME"] after "~#builtin", and resolves it through

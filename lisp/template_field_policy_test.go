@@ -24,6 +24,7 @@ func TestTemplatePlanFieldPolicy(t *testing.T) {
 			"Type": "scalar: value tag", "Int": "scalar: integer", "Float": "scalar: float",
 			"FunType": "scalar: function tag", "quoted": "scalar: quotation flag",
 			"spliced": "scalar: splice flag", "sealed": "scalar: immutable code flag",
+			"stable": "scalar: the (stable f) mark, copied with the header so a VM's value is marked as the template's was (TestStableSurvivesTemplate)",
 		}},
 		{reflect.TypeFor[funData](), map[string]string{
 			"builtin": "remapped: rebind explicit captures; otherwise admitted immutable callback",
@@ -35,6 +36,7 @@ func TestTemplatePlanFieldPolicy(t *testing.T) {
 			"freeKeys":   "scalar: free-keyword key-section start, copied with the header (#745; TestFreeKeywordsTemplateParity)",
 			"positional": "scalar: cached positional shape of the formals, copied with the header (luthersystems/elps#944; TestPositionalShapeMatchesScan)",
 			"dropsList":  "scalar: the kernel operator or builtin drops its argument list, copied with the header; a copy that lost it would only allocate a list per call (lisp/calllist.go)",
+			"effect":     "scalar: the builtin's effect class, set at registration or by SetBuiltinEffect before the template is built, and read by the CallStable guard (TestStableSurvivesTemplate)",
 			"reg":        "shared-immutable: registration record, the header registration built; VMs read only its Str and package; shared so identity survives forks (#800; TestRegisteredBuiltinParity)",
 		}},
 		{reflect.TypeFor[builtinCaptures](), map[string]string{
@@ -87,6 +89,7 @@ func TestTemplatePlanFieldPolicy(t *testing.T) {
 		}},
 		{reflect.TypeFor[CallStack](), map[string]string{
 			"renderLimit":      "reset: per-error output cap; instantiated runtimes capture their own policy",
+			"impure":           "reset: marks the stack of an impure-call error the stable guard raised; a live stack never carries it (lisp/stable.go isImpureCall)",
 			"wraps":            "reset: WrapError's lines, set only on a raised error's stack; retained diagnostic stacks are rejected (#629)",
 			"termIdx":          "reset: live terminal-chain index built lazily during VM evaluation; never copied or published (luthersystems/elps#1009)",
 			"termWork":         "reset: work counter of the terminal-chain index paths, read only by tests (luthersystems/elps#1009)",

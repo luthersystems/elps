@@ -1357,6 +1357,8 @@ type registrationFunction struct {
 	doc string
 	// funType is the function kind.
 	funType LFunType
+	// effect is the definition's effect class (builtinEffect).
+	effect Effect
 }
 
 // registrationFunValue builds the function value the Add* methods install: a
@@ -1398,6 +1400,7 @@ func registrationFunValue(pkgName string, name string, opts registrationFunction
 			builtin:    fn,
 			pkg:        pkgName,
 			positional: positionalShape(formals),
+			effect:     opts.effect,
 		},
 		Cells: Cells{formals, docCell},
 	}
@@ -1450,7 +1453,7 @@ func (env *LEnv) AddMacros(external bool, macs ...LBuiltinDef) {
 		// list that is registered.
 		macFormals := mac.Formals()
 		checkRegistrationFormals("macro", name, macFormals)
-		fn := registrationFunValue(pkg.Name, name, registrationFunction{fid: "<builtin-macro ``" + name + "''>", funType: LFunMacro, formals: registrationFormals(&formals, macFormals), fn: mac.Eval, doc: builtinDocstring(mac)})
+		fn := registrationFunValue(pkg.Name, name, registrationFunction{fid: "<builtin-macro ``" + name + "''>", funType: LFunMacro, formals: registrationFormals(&formals, macFormals), fn: mac.Eval, doc: builtinDocstring(mac), effect: builtinEffect(mac)})
 		pkg.putName(name, fn)
 		registry.register(fn, bound)
 		if external {
@@ -1483,7 +1486,7 @@ func (env *LEnv) AddSpecialOps(external bool, ops ...LBuiltinDef) {
 		// One read of Formals(); see AddMacros.
 		opFormals := op.Formals()
 		checkRegistrationFormals("special operator", name, opFormals)
-		fn := registrationFunValue(pkg.Name, name, registrationFunction{fid: "<special-op ``" + name + "''>", funType: LFunSpecialOp, formals: registrationFormals(&formals, opFormals), fn: op.Eval, doc: builtinDocstring(op)})
+		fn := registrationFunValue(pkg.Name, name, registrationFunction{fid: "<special-op ``" + name + "''>", funType: LFunSpecialOp, formals: registrationFormals(&formals, opFormals), fn: op.Eval, doc: builtinDocstring(op), effect: builtinEffect(op)})
 		if dropsCallList(op) {
 			fn.funData().dropsList = true
 		}
@@ -1524,7 +1527,7 @@ func (env *LEnv) AddBuiltins(external bool, funs ...LBuiltinDef) {
 			// NOT LISP-REACHABLE (#367): registration is Go API.
 			panic(msg)
 		}
-		v := registrationFunValue(pkg.Name, name, registrationFunction{fid: "<builtin-function ``" + name + "''>", funType: LFunNone, formals: registrationFormals(&formals, funFormals), fn: f.Eval, doc: builtinDocstring(f)})
+		v := registrationFunValue(pkg.Name, name, registrationFunction{fid: "<builtin-function ``" + name + "''>", funType: LFunNone, formals: registrationFormals(&formals, funFormals), fn: f.Eval, doc: builtinDocstring(f), effect: builtinEffect(f)})
 		if freeKeys != 0 {
 			v.funData().freeKeys = freeKeys
 		}
@@ -1594,7 +1597,7 @@ func (env *LEnv) RegisterBuiltins(funs ...LBuiltinDef) []*LVal {
 			// NOT LISP-REACHABLE (#367): registration is Go API.
 			panic(msg)
 		}
-		v := registrationFunValue(pkg.Name, name, registrationFunction{fid: "<builtin-function ``" + name + "''>", funType: LFunNone, formals: registrationFormals(&formals, funFormals), fn: f.Eval, doc: builtinDocstring(f)})
+		v := registrationFunValue(pkg.Name, name, registrationFunction{fid: "<builtin-function ``" + name + "''>", funType: LFunNone, formals: registrationFormals(&formals, funFormals), fn: f.Eval, doc: builtinDocstring(f), effect: builtinEffect(f)})
 		if freeKeys != 0 {
 			v.funData().freeKeys = freeKeys
 		}
@@ -2279,6 +2282,12 @@ func (env *LEnv) macroCall(ctx context.Context, fun, args *LVal) *LVal {
 	// The macro gets a copy of args (bind, not bindOwned): args.Cells is
 	// read below, as the arguments the in-place locate stops at and as the
 	// debugger's record of them, and a Go macro may rewrite its own list.
+	// gensym may run while a macro expands inside a stable call
+	// (builtinGensym).
+	if rt := env.Runtime; rt.stableDepth != 0 {
+		rt.stableExpanding++
+		defer func() { rt.stableExpanding-- }()
+	}
 	r := env.call(ctx, fun, args, false)
 	if r != nil && r.Type == LMarkTerminal {
 		t, lerr := env.beginTerminal(ctx, r)
@@ -2468,7 +2477,7 @@ func (env *LEnv) funCallOwned(fun, args *LVal) *LVal {
 	return result
 }
 
-// callValueFunction1 is callValueFunction for a call with the one argument
+// callValueFunction1 is callValueCallback for a call with the one argument
 // a.  map, select, reject and stable-sort's key call a function once per
 // element, and each call used to build a fresh argument list, which a host
 // builtin's binding then copied again.  When reusesCallList accepts fun,
@@ -2479,6 +2488,10 @@ func (env *LEnv) funCallOwned(fun, args *LVal) *LVal {
 // before.  The step, the context check and the result are the same on both
 // paths.
 func (env *LEnv) callValueFunction1(fun, a *LVal) *LVal {
+	if IsStable(fun) {
+		// A marked callback runs with the guard on (lisp/stable.go).
+		return env.callStableCallback(fun, Cells{a}.List())
+	}
 	if lerr := env.checkLimits(env.evalCtx); lerr != nil {
 		return lerr
 	}
@@ -2499,6 +2512,10 @@ func (env *LEnv) callValueFunction1(fun, a *LVal) *LVal {
 // callValueFunction2 is callValueFunction1 for a call with the two
 // arguments a and b: foldl, foldr and stable-sort's comparison.
 func (env *LEnv) callValueFunction2(fun, a, b *LVal) *LVal {
+	if IsStable(fun) {
+		// A marked callback runs with the guard on (lisp/stable.go).
+		return env.callStableCallback(fun, Cells{a, b}.List())
+	}
 	if lerr := env.checkLimits(env.evalCtx); lerr != nil {
 		return lerr
 	}
@@ -2886,6 +2903,13 @@ func (env *LEnv) call(ctx context.Context, fun *LVal, args *LVal, owned bool) *L
 		fn = fd.builtin
 	}
 	if fn != nil {
+		// Inside LEnv.CallStable, a builtin whose effect class may change
+		// state does not run: builtinImpureCall runs in its place and raises
+		// impure-call (lisp/stable.go).  Swapping fn, rather than returning
+		// here, keeps call within the open-coded defer limit noted below.
+		if env.Runtime.stableDepth != 0 && !fd.effect.Stable() {
+			fn = builtinImpureCall
+		}
 		// A builtin's call, written out here rather than in a function of
 		// its own: one frame fewer under every builtin, and so under the
 		// body of every let, flet and other special operator that evaluates

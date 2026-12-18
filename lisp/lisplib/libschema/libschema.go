@@ -616,6 +616,15 @@ func applyConstraint(env *lisp.LEnv, constraint *lisp.LVal, input *lisp.LVal) *l
 			"Value is not a schema constraint: %v. Constraints must be built by the s package (s:int, s:has-key, s:gt, ...) or by libschema.NewValidator; an ordinary function cannot be used as one.",
 			constraint)
 	}
+	// This call skips LEnv.call, and so the guard there.  Apply it here: a
+	// host validator that no one classified may change state, and a stable
+	// function must not reach it through s:validate, s:is?, s:as, s:of or
+	// a field type any more than by calling it.
+	if env.Runtime.InStable() {
+		if e, _ := lisp.EffectOf(constraint); !e.Stable() {
+			return env.ImpureCall(fmt.Sprintf("%s:%s", constraint.Package(), constraint.FID()))
+		}
+	}
 	return constraint.Builtin()(env, input)
 }
 
@@ -640,6 +649,9 @@ func newCapturedValidator(env *lisp.LEnv, formals, captures *lisp.LVal, fn func(
 		Formals:  formals,
 		Captures: captures,
 		Eval:     fn,
+		// A validator only inspects its argument; its constraints are
+		// validators or Lisp functions, which are checked as they run.
+		Effect: lisp.EffectPure,
 	}))
 }
 
@@ -715,6 +727,12 @@ func markValidator(fun *lisp.LVal) *lisp.LVal {
 // single runtime to count in.  Its name therefore depends on process history.
 // Build per-VM validators with NewValidatorEnv instead when the name must be
 // deterministic.
+//
+// STABLE CALLS: the validator has no effect class, so a stable function
+// (lisp.LEnv.CallStable) may not call it, because elps cannot see what fn
+// does.  When fn only inspects its argument, classify the result before
+// sharing it: lisp.FunEffect(NewValidator(formals, fn), lisp.EffectPure).
+// The same holds for NewValidatorEnv.
 func NewValidator(formals *lisp.LVal, fn lisp.LBuiltin) *lisp.LVal {
 	// Copy the caller's formals: see RUNTIME SCOPE above.  This is done at
 	// the exported boundary only.  The package-internal callers of

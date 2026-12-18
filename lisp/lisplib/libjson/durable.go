@@ -38,6 +38,15 @@ const (
 	tagNative  = "~#native"
 	tagFn      = "~#fn"
 	tagBuiltin = "~#builtin"
+	// tagStable wraps a function that (stable f) marked.  The mark lives on
+	// the function's header, not on the function data that ~#fn, ~#builtin
+	// and a closure name, so each of those would load unmarked without it,
+	// and a host that calls the loaded function through LEnv.CallStable
+	// would refuse it.  It wraps the reference rather than the shared
+	// object: a stable copy and the unmarked function it was made from
+	// share their data, and the two must still load as one function with
+	// two headers.
+	tagStable = "~#stable"
 )
 
 // durablePrefix opens every document of DurableFormatVersion.
@@ -843,6 +852,32 @@ func (e *durableEncoder) value(v *lisp.LVal, depth int) error {
 	if v == nil {
 		return errors.New("durable json: cannot encode a Go nil value")
 	}
+	if lisp.IsStable(v) {
+		return e.stableFunction(v, depth)
+	}
+	return e.unmarkedValue(v, depth)
+}
+
+// stableFunction writes ["~#stable",FUNCTION]: v as any other function,
+// inside the wrapper that keeps its stable mark (see tagStable).
+func (e *durableEncoder) stableFunction(v *lisp.LVal, depth int) error {
+	if err := e.container(depth); err != nil {
+		return err
+	}
+	if err := e.reserve(len(tagStable) + 5); err != nil { // ["…",…]
+		return err
+	}
+	e.buf = append(e.buf, `["`+tagStable+`",`...)
+	if err := e.unmarkedValue(v, depth+1); err != nil {
+		return err
+	}
+	e.buf = append(e.buf, ']')
+	return e.grow()
+}
+
+// unmarkedValue writes v, sharing it when scan counted it more than once,
+// with no stable wrapper.
+func (e *durableEncoder) unmarkedValue(v *lisp.LVal, depth int) error {
 	key, shareable := e.identity(v)
 	if !shareable || e.refs[key] < 2 {
 		return e.body(v, key, shareable, depth)

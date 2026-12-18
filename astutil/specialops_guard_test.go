@@ -23,6 +23,8 @@ import (
 //
 //nolint:gosec // G101: dispatch exception reasons, not credentials
 var specialOpAllowlist = map[string]string{
+	"lisp/stable.go:var langEffects":                            "keys each core registration, special operators included, by name to its effect class; it dispatches nothing",
+	"lisp/lisplib/libschema/effects.go:var effects":             "keys each libschema builtin by name to its effect class; the names collide with special forms but nothing is dispatched",
 	"analysis/analyzer.go:analyzer.prescanForm":                 "registers one selected package declaration using walker definition events",
 	"analysis/analyzer.go:extractSetSymbolNode":                 "extracts the literal symbol operand of set, including explicit quote",
 	"analysis/codewalk.go:analyzer.bindingForm":                 "excludes explicit call policies from application-defined grammar",
@@ -61,6 +63,7 @@ var specialOpAllowlist = map[string]string{
 	"lint/analyzers.go:scanMacroTemplates":                      "reads walker events to find templates and enclosing handlers",
 	"lint/analyzers.go:var AnalyzerBuiltinArity":                "reads quasiquote walker events to preserve the syntactic lint policy",
 	"lint/analyzers.go:var AnalyzerCondMissingElse":             "checks cond clause exhaustiveness",
+	"lint/stable.go:changedGlobals":                             "collects the globals set and set! change, as the stable-mutable-global check reads them; walkEvaluatedSExprs does the traversal",
 	"lint/nested_defun.go:nestedDefiner":                        "maps walker definition events to the definitions that bind a package global",
 	"lint/nested_defun.go:walkNestedDefuns":                     "reports a qualified lisp:defun, which the source walk gives no definition event, and treats benchmark bodies, which the runner calls many times, as function frames",
 	"lint/macro_expansion.go:definedFunctionNames":              "collects the names defun, defmacro and set define, not expression traversal",

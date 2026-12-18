@@ -504,6 +504,62 @@ bare names, and the diagnostic names the canonical one. And as with
 builtin name (for example `(defun quote (x) x)`) is not tracked, so the check
 then reads the shadowed meaning.
 
+
+### `stable-mutation`
+
+**Flags a call that a stable function is refused at run time.** (Severity:
+error)
+
+`(stable f)` promises that a call to `f` changes nothing that outlives the
+call, so a host may call it once and reuse the answer. A host that calls `f`
+through `LEnv.CallStable` refuses each call to a builtin whose effect class is
+not stable, with an `impure-call` error. That error only comes when the code
+runs, perhaps on a rare path, so this check reports the same calls from the
+source: the mutators (`assoc!`, `dissoc!`, `append!`, `append-bytes!`,
+`set!`, `stable-sort`) and the global writers (`set`, `defun`, `defconst`,
+`gensym` and the like). It reads the classes from `lisp.LangEffect`, the same
+table the runtime uses, so the two cannot disagree.
+
+```lisp
+;; BAD — assoc! changes m in place
+(set 'tag (stable (lambda (m) (assoc! m "seen" true) m)))
+
+;; GOOD — assoc returns a new map
+(set 'tag (stable (lambda (m) (assoc m "seen" true))))
+```
+
+Changing a value the function made itself is refused too, so build values with
+the non-mutating forms (`assoc`, `dissoc`, `append`, a `let` binding). The
+marked function is found as `comparator-mutation` finds a comparator: an inline
+`lambda`, or a symbol naming a `defun` in the same file, one hop. Builtins of
+other packages are not known here: a host classifies its own, and its linter
+can check them.
+
+### `stable-mutable-global`
+
+**Warns when a stable function reads a global that the file changes.**
+(Severity: warning)
+
+A host may reuse a stable function's answer, for example in a cache that lasts
+a transaction. The cache knows what the ledger did, not what Lisp globals did.
+If the function reads a global that the program later changes, the reused
+answer is out of date, and nothing at run time notices. A global here is a
+name the file binds with a top-level `(set 'name ...)`; it counts as changed
+when the file `set!`s it anywhere, or `set`s it inside another form or a
+second time.
+
+```lisp
+(set 'rate 2)
+(defun price (x) (* x rate))        ; warned: rate changes below
+(set 'price-cached (stable price))
+(defun bump () (set! rate 3))
+
+;; GOOD — the rate is an argument, so it is part of the cache key
+(defun price (x rate) (* x rate))
+```
+
+The check is syntactic: a local that shadows the global with the same name is
+not told apart, except the marked function's own parameters.
 ### `handler-order`
 
 **Flags a `handler-bind` binding written after a binding for one of its

@@ -48,6 +48,12 @@ type CallStack struct {
 	// that produced it, so every renderer is handed a context by its caller.
 	renderLimit int
 
+	// impure marks the stack of an impure-call error the stable guard
+	// raised (LEnv.ImpureCall).  Lisp cannot set it, so it tells a real
+	// refusal from an (error 'impure-call ...) a program wrote, and the
+	// catch forms let only a real one through (isImpureCall).
+	impure bool
+
 	// termWork counts the frames that the terminal index paths of TerminalFID
 	// visit.  Only those paths write it, so ordinary calls pay nothing.  Tests
 	// read it to check that long chains cost O(1) amortized work per call
@@ -177,6 +183,7 @@ func (s *CallStack) Copy() *CallStack {
 	copy(frames, s.Frames)
 	return &CallStack{
 		renderLimit:       s.renderLimit,
+		impure:            s.impure,
 		wraps:             s.wraps,
 		MaxHeightLogical:  s.MaxHeightLogical,
 		MaxHeightPhysical: s.MaxHeightPhysical,
