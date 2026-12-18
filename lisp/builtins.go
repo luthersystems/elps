@@ -317,7 +317,20 @@ var (
 			which ignore-errors, try and a catch-all handler do not catch.
 			Lisp functions f calls, and the callbacks of map and foldl, are
 			checked the same way. f itself is not changed; called directly,
-			the result behaves as f does. Returns f when it is already stable.`},
+			the result behaves as f does. Returns f when it is already stable.
+
+			Stable is not pure. f may read host state such as a ledger, so
+			its answer can change when what it reads changes; the host
+			decides when a saved answer is out of date (substrate clears its
+			cache when the transaction writes). A host cannot see Lisp globals change, so f
+			should not read a global the program changes: pass the value as
+			an argument. Mark a function stable when it is called often with
+			the same arguments and only reads, such as a permission check or
+			a lookup. The lint checks stable-mutation and
+			stable-mutable-global find the two mistakes in source. See
+			"Stable functions" in the language guide.
+
+			    (set 'visible? (stable (lambda (doc) (not (get doc "deleted")))))`},
 		{"stable?", Formals("value"), builtinStableP,
 			`Returns true if value is a function that stable marked.`},
 		{"flip", Formals("binary-function"), builtinFlip,

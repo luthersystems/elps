@@ -621,6 +621,71 @@ it. A `handler-bind` binding that names `impure-call` catches it. The
 refused builtin did not run, so nothing needs undoing. `define-condition`
 cannot name `impure-call`.
 
+#### Stable is not pure
+
+A pure function gives the same answer for the same arguments, always. A
+stable function does not promise that. It may read the ledger, so its answer
+can change when the data it reads changes. What it promises is narrower: a
+call changes nothing that outlives it. So calling it twice, or once and
+reusing the answer, leaves the program in the same state.
+
+That is why reusing an answer is the host's decision, not elps's. elps
+cannot tell when the data a stable function read has changed. The host can.
+substrate, for example, keeps the answers of `utils:memoize-wrap` over a
+stable function until the transaction writes, and then starts again.
+
+The host sees ledger writes. It does not see Lisp globals change. A stable
+function that reads a global the program later sets gives a reused answer
+that is out of date, with no error. Pass such a value as an argument instead,
+so it is part of what the host keys the answer on:
+
+```lisp
+;; risky: a cached answer keeps the old rate after (set! rate ...)
+(defun price (x) (* x rate))
+(set 'price-cached (stable price))
+
+;; safe: the rate is an argument
+(defun price (x rate) (* x rate))
+```
+
+#### When to mark a function stable
+
+Mark a function stable when all of these hold:
+
+- it is called often with the same arguments, so reusing answers saves work;
+- it only reads and computes: it builds new values rather than changing
+  the ones it was given;
+- it reads no global that the program changes.
+
+Permission checks, lookups and filters fit. A function that writes, records
+an audit entry or counts calls does not, and its mark would only make every
+such call fail with `impure-call`.
+
+To make an existing function stable, replace each mutating call with its
+copying form. The most common change is `assoc!` to `assoc`:
+
+```lisp
+;; before: refused in a stable call
+(defun add-flag (doc) (assoc! doc "flag" true) doc)
+
+;; after
+(defun add-flag (doc) (assoc doc "flag" true))
+```
+
+A stable function keeps its mark when a host saves it and loads it again,
+for example across a defflow await.
+
+#### Mistakes the linter finds
+
+Two lint checks find the stable mistakes in source, before the code runs:
+
+| Check | Finds |
+|-------|-------|
+| `stable-mutation` (error) | A call inside a stable function that a stable call refuses, such as `assoc!` or `set` |
+| `stable-mutable-global` (warning) | A stable function that reads a global the file changes with `set!` |
+
+A host can add checks for its own builtins. See `docs/lint-checks.md`.
+
 ## Macros
 
 A macro is a special function which receives unevaluated arguments (values are
