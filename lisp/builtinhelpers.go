@@ -83,6 +83,7 @@ var builtinGoHelpers = map[string]GoHelper{
 	"string?":       {Note: "v.Type == lisp.LString"},
 	"bytes?":        {Note: "v.Type == lisp.LBytes"},
 	"tagged-value?": {Note: "v.Type == lisp.LTaggedVal"},
+	"stable?":       {Note: "lisp.IsStable(v)"},
 }
 
 // BuiltinGoHelper returns the GoHelper for the language builtin name, and

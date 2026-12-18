@@ -610,6 +610,62 @@ func newCounter(state *lisp.LVal) *lisp.LVal {
 | Privacy | Lisp code cannot read `Captures`. |
 | Durable dumps | With a `libjson.DurableFunCodec` registered for its `Package` and `FID`, a dump saves the value and its state. With none, a dump saves a value that a global of its package binds as a reference to that global, which loads as the global's current value, not this object's state; any other value is refused. Register a codec for every object a dump can reach. See [durable typed JSON](internals/durable-json.md#go-function-objects). |
 
+### Stable callbacks
+
+`LEnv.CallStable` calls a Lisp function that `(stable f)` marked, and refuses
+every builtin call inside it that may change state. A host uses it where it
+calls the same callback many times in one transaction and wants to reuse the
+answers, such as a filter run once per element of a page. Without the check,
+reusing an answer is unsafe: a callback that wrote to the ledger or mutated a
+shared value would run fewer times than the program says.
+
+```go
+if lisp.IsStable(filter) {
+	ok, err := env.CallStable(filter, element)
+	// The answer for element can be cached for the rest of the transaction.
+}
+```
+
+`CallStable` returns an error, without calling, when the function is not
+stable. Inside the call, a builtin whose effect class is not `Pure`, `Reads`
+or `Logs` does not run: the call raises the `impure-call` condition instead.
+`Runtime.InStable` reports whether a stable call is running.
+
+Each builtin carries an effect class:
+
+| Class | Meaning | Allowed in a stable call |
+|-------|---------|--------------------------|
+| `EffectUnclassified` | Nobody has classified the builtin | No |
+| `EffectPure` | Computes a result from its arguments | Yes |
+| `EffectReads` | Reads state that other code can change, such as the ledger | Yes |
+| `EffectLogs` | Writes a log or trace only | Yes |
+| `EffectMutates` | Mutates a value or binding | No |
+| `EffectWrites` | Changes global, runtime or host state | No |
+
+Every core and standard library builtin is classified. A host classifies its
+own builtins with `lisp.WithEffect` before it registers them, or with
+`PackageRegistry.SetBuiltinEffect` after:
+
+```go
+env.AddBuiltins(true,
+	lisp.WithEffect(elpsutil.Function("get-doc", lisp.Formals("id"), getDoc), lisp.EffectReads),
+	lisp.WithEffect(elpsutil.Function("put-doc", lisp.Formals("id", "doc"), putDoc), lisp.EffectWrites),
+)
+```
+
+A builtin the host does not classify is refused, so a forgotten builtin
+fails safe. `PackageRegistry.EachBuiltinEffect` lists every registration and
+its class, so a host test can find the ones left unclassified. The class is
+a promise about the Go code, and elps cannot check it: a builtin classed
+`Reads` that writes to the ledger breaks the guarantee.
+
+`WithEffect` wraps the definition, as `DropsArgList` and `FreeKeywords` do,
+and composes with both in any order. The outermost class wins.
+
+A durable codec does not save the mark. A stable closure that a host saves
+and restores comes back unmarked, and `CallStable` refuses it until the
+program marks it again.
+
 ### Writing a Go macro
 
 A Go macro receives unevaluated forms and returns an expansion for the caller

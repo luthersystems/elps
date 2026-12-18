@@ -243,6 +243,16 @@ type funData struct {
 	// registration, from dropsCallList.  reusesCallList reads it, and the evaluator reuses the
 	// list of a direct call of such a function.
 	dropsList bool
+
+	// effect is the effect class of a builtin, macro or special operator:
+	// what calling it may do (lisp/stable.go).  Registration sets it from
+	// the definition's Effect method, and PackageRegistry.SetBuiltinEffect
+	// sets it before a template is published.  The zero value,
+	// EffectUnclassified, is refused inside LEnv.CallStable, so a builtin
+	// nobody has classified can never break a stable function's promise.
+	// It is ignored for a Lisp function, whose body is checked call by
+	// call instead.
+	effect Effect
 }
 
 // macroExpansionContext is shared by all nodes in a single macro expansion.
@@ -430,6 +440,16 @@ type LVal struct {
 	// on fresh storage (Copy, detach).  It is never written after a tree
 	// becomes shared, so concurrent readers are race-free.
 	sealed bool
+
+	// stable marks a function value that (stable f) made: the function
+	// promises that, while a host calls it through LEnv.CallStable, it reads
+	// what it likes but changes nothing that outlives the call, so the host
+	// may call it once and reuse the answer (lisp/stable.go).  Only
+	// builtinStable sets it, on a header it has just copied; a header copy
+	// of a stable function (FunRef, Copy, a template's per-VM header) keeps
+	// it, because it is the same function.  The field occupies an existing
+	// padding byte, like sealed.
+	stable bool
 
 	// auxKind says what source points to: a location, or the carrier of
 	// v's tooling record.  It is auxNone in production and occupies a

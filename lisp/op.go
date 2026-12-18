@@ -287,7 +287,9 @@ var langSpecialOps = []*langBuiltin{
 // RegisterDefaultSpecialOp adds the given function to the list returned by
 // DefaultSpecialOps.
 func RegisterDefaultSpecialOp(name string, formals *LVal, fn LBuiltin) {
-	userSpecialOps = append(userSpecialOps, &langBuiltin{name, sealedFormalsCopy(formals), fn, ""})
+	def := &langBuiltin{name, sealedFormalsCopy(formals), fn, ""}
+	hostDefaults[def] = true
+	userSpecialOps = append(userSpecialOps, def)
 }
 
 // DefaultSpecialOps returns the default set of LBuiltinDef added to LEnv
@@ -1210,7 +1212,9 @@ func selectHandler(rt *Runtime, binds []*LVal, val *LVal) *LVal {
 		sym := bind.Cells[0]
 		d := rt.conditionDistance(val.Str, sym.Str)
 		if d < 0 {
-			if sym.Str != CondCatchAll || IsInternalPanic(val) {
+			// A broken stable promise (impure-call) is not a condition a
+			// catch-all should swallow either; see CondImpureCall.
+			if sym.Str != CondCatchAll || IsInternalPanic(val) || isImpureCall(rt, val) {
 				continue
 			}
 			d = catchAll
@@ -1285,7 +1289,10 @@ func opWithCleanup(env *LEnv, args *LVal) *LVal {
 	// both refuse to swallow one; this must not become the operator that
 	// reopens that hole by way of a cleanup form that happens to signal.
 	// Remembered here because val is overwritten by neither path below.
-	panicked := IsInternalPanic(val)
+	// A refused effect inside a stable call (impure-call) is kept the same
+	// way: a cleanup error must not turn it into a condition that an inner
+	// ignore-errors would then swallow.
+	panicked := IsInternalPanic(val) || val.IsError() && isImpureCall(env.Runtime, val)
 
 	// Cleanup runs on every path: normal return, ordinary error, and a
 	// recovered panic.  That is the whole point of the operator -- the
@@ -1408,7 +1415,7 @@ func opTry(env *LEnv, args *LVal) *LVal {
 // These are matched by name, so a program can raise one with error; it
 // then propagates, which is safe, because propagating is the default.
 func tryCatches(rt *Runtime, val *LVal) bool {
-	if IsInternalPanic(val) {
+	if IsInternalPanic(val) || isImpureCall(rt, val) {
 		return false
 	}
 	for _, stop := range [...]string{CondStepLimitExceeded, CondStepBudgetExceeded, CondContextCancelled} {

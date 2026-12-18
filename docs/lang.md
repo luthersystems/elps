@@ -565,6 +565,62 @@ multiple arguments can be defined by using the anonymous argument symbols `%1`,
 (expr (reverse 'list %&rest))  ; evaluates to (lambda (&rest %&rest) (reverse 'list %&rest))
 ```
 
+### Stable functions
+
+`(stable f)` marks a function as one that changes nothing. A host that sees
+the mark may call the function more than once in one transaction and reuse
+the answers, for example to filter a page of results once per element. The
+mark is checked only when the host calls the function through
+`LEnv.CallStable` (see `docs/embed.md`, "Stable callbacks"). Called directly,
+a stable function behaves as `f` does.
+
+```lisp
+(set 'visible? (stable (lambda (doc) (not (get doc "deleted")))))
+(stable? visible?)  ; true
+```
+
+Inside a stable call, these are allowed:
+
+| Allowed | Examples |
+|---------|----------|
+| Computing a new value | `+`, `assoc`, `map`, `sorted-map`, `concat` |
+| Reading state, the ledger included | `get`, a host's read builtin |
+| Logging and tracing | `debug-print`, a host's log builtin |
+| Raising an error | `error`, a failed `assert` |
+
+These raise `impure-call`, and the builtin does not run:
+
+| Refused | Examples |
+|---------|----------|
+| Mutating any value or binding | `assoc!`, `append!`, `set!`, `stable-sort`, `elpspath:?set!` |
+| Changing global or host state | `set`, `defun`, `json:use-string-numbers`, a ledger write |
+| Taking a name from the runtime's symbol counter | `gensym`, `curry-function`, `trace`, the `s:` validator constructors such as `s:gt` |
+| A host builtin the host has not classified | |
+
+The rule is strict. A stable function may not mutate even a value it made
+itself. Use the copying form instead: `assoc` for `assoc!`, `append` for
+`append!`, and a `let` binding for `set!`.
+
+```lisp
+;; refused: assoc! changes the document the caller passed in
+(stable (lambda (doc) (assoc! doc "seen" true) doc))
+
+;; allowed: assoc returns a new map
+(stable (lambda (doc) (assoc doc "seen" true)))
+```
+
+The check follows calls. A Lisp function that a stable function calls, and
+the callback of a `map` or `foldl` inside it, are checked call by call, so
+neither needs its own mark. Composing stable functions gives a stable
+function.
+
+`impure-call` reports a broken promise, so the forms that swallow errors let
+it through: `ignore-errors`, `try` and a catch-all `condition` handler do not
+catch it, and an error from a `with-cleanup` cleanup form does not replace
+it. A `handler-bind` binding that names `impure-call` catches it. The
+refused builtin did not run, so nothing needs undoing. `define-condition`
+cannot name `impure-call`.
+
 ## Macros
 
 A macro is a special function which receives unevaluated arguments (values are
@@ -3028,7 +3084,7 @@ define a hierarchy from the root down: `(define-condition 'storage-error
 parent a condition already has does nothing. Giving it a different one is an
 error, as are giving a parent to a condition that already has children
 (`error` has `argument-error`, `match-error` and `record-error`), a chain more than 64 deep, and any definition
-that names `condition` or `internal-panic`. The hierarchy belongs to the runtime: a definition made
+that names `condition`, `internal-panic` or `impure-call`. The hierarchy belongs to the runtime: a definition made
 while a template is built is in every VM forked from the template, and one
 made in a VM is seen by no other VM. A definition does not change how an
 error renders.

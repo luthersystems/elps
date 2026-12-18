@@ -57,6 +57,23 @@ func (fun *builtin) Docstring() string {
 	return fun.docs
 }
 
+// Effect returns the builtin's effect class, which decides whether stable
+// code (lisp.LEnv.CallStable) may call it.
+func (fun *builtin) Effect() lisp.Effect {
+	return effects[fun.name]
+}
+
+// effects classifies the builtins.  string, int and float convert a value
+// the call was given.  struct-field reads a field of a host object, which
+// the host may change between two calls, so it is Reads.  init panics on a
+// builtin missing here, so a new one cannot reach stable code unclassified.
+var effects = map[string]lisp.Effect{
+	"string":       lisp.EffectPure,
+	"int":          lisp.EffectPure,
+	"float":        lisp.EffectPure,
+	"struct-field": lisp.EffectReads,
+}
+
 // The shared table's formals are sealed at package init (below), so
 // lisp.LEnv.AddBuiltins aliases them into each environment under
 // the seal's write protection instead of deep-copying per environment (see
@@ -90,8 +107,14 @@ var builtins = []*builtin{
 // Package init is single-threaded and runs before any environment exists,
 // so sealing the shared table's formals here cannot race with a reader.
 func init() {
+	if len(effects) != len(builtins) {
+		panic("libgolang: effects and builtins differ in length")
+	}
 	for _, def := range builtins {
 		def.formals.SealAST()
+		if _, ok := effects[def.name]; !ok {
+			panic("libgolang: builtin " + def.name + " has no effect class")
+		}
 	}
 }
 

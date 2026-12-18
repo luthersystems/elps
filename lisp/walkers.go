@@ -406,6 +406,14 @@ var lvalCopyExemptions = []lvalCopyExemption{
 		Reason: "the same intentional second header as Quote, clearing the flag rather than setting it.",
 	},
 	{
+		Func:  "builtinStable",
+		Sites: 1,
+		Reason: "a second header for ONE function, as FunRef: (stable f) shares *funData and the body " +
+			"cells, and differs only in the stable flag. A new header keeps f, and a registered " +
+			"builtin's template-shared header, unmarked; rebuilding the function would give the " +
+			"marked value its own function.",
+	},
+	{
 		Func:  "FunRef",
 		Sites: 1,
 		Reason: "a second name for ONE function: the copy shares *funData deliberately, which is what " +

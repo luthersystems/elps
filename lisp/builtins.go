@@ -305,6 +305,21 @@ var (
 		{"unpack", Formals("f", "lis"), builtinUnpack,
 			`Calls f with the elements of lis as individual arguments.
 			Equivalent to (apply f lis).`},
+		{"stable", Formals("f"), builtinStable,
+			`Returns function f marked stable: a promise that f changes
+			nothing, so a host may call it several times in one transaction
+			and reuse the answers. A stable function may read state, log and
+			raise errors. When a host relies on the mark (for example a
+			filter it calls once per element), f may not call a builtin that
+			mutates any value or binding, even one f made (assoc!, append!,
+			set!), or that changes global or host state (set, defun, gensym,
+			a ledger write). Such a call does not run: it raises impure-call,
+			which ignore-errors, try and a catch-all handler do not catch.
+			Lisp functions f calls, and the callbacks of map and foldl, are
+			checked the same way. f itself is not changed; called directly,
+			the result behaves as f does. Returns f when it is already stable.`},
+		{"stable?", Formals("value"), builtinStableP,
+			`Returns true if value is a function that stable marked.`},
 		{"flip", Formals("binary-function"), builtinFlip,
 			`Returns a new function that calls binary-function with its two
 			arguments swapped.`},
@@ -647,7 +662,9 @@ func sealDefaultFormals() {
 // RegisterDefaultBuiltin adds the given function to the list returned by
 // DefaultBuiltins.
 func RegisterDefaultBuiltin(name string, formals *LVal, fn LBuiltin) {
-	userBuiltins = append(userBuiltins, &langBuiltin{name, sealedFormalsCopy(formals), fn, ""})
+	def := &langBuiltin{name, sealedFormalsCopy(formals), fn, ""}
+	hostDefaults[def] = true
+	userBuiltins = append(userBuiltins, def)
 }
 
 // sealedFormalsCopy deep-copies a caller-supplied formals list for entry
