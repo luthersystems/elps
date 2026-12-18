@@ -84,3 +84,24 @@ func TestDurableStableRejectsNonFunction(t *testing.T) {
 		assert.Error(t, err, doc)
 	}
 }
+
+// An unmarked function whose name the encoder takes from a global holding
+// its stable copy loads unmarked: only the ~#stable wrapper gives a mark.
+// "a-visible" sorts before "visible", so the encoder names the function
+// by the stable global.
+func TestDurableUnmarkedNamedByStableGlobal(t *testing.T) {
+	env := newTypedTestEnv(t)
+	evalString(t, env, `(defun visible (d) d) (set 'a-visible (stable visible))`)
+	f := env.LoadString("test", `visible`)
+	require.NoError(t, lisp.GoError(f))
+	require.False(t, lisp.IsStable(f))
+	doc, back := roundTrip(t, env, f, nil)
+	assert.Contains(t, doc, `"user:a-visible"`, "the case needs the stable global's name")
+	assert.NotContains(t, doc, "~#stable")
+	assert.False(t, lisp.IsStable(back), doc)
+
+	g := env.LoadString("test", `a-visible`)
+	doc, back = roundTrip(t, env, g, nil)
+	assert.Contains(t, doc, "~#stable")
+	assert.True(t, lisp.IsStable(back), doc)
+}

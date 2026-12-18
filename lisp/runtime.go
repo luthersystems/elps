@@ -69,6 +69,7 @@ type Runtime struct {
 	evalNestingLimit       int           // Cached positive cap; zero means not yet resolved.
 	nativeDepth            int           // Levels of native walks in progress; see EnterNative.
 	stableDepth            int           // LEnv.CallStable calls in progress; see lisp/stable.go.
+	stableExpanding        int           // Macro expansions in progress inside the innermost CallStable; see builtinGensym.
 	maxSteps               int64         // Per-evaluation step limit (0 = unlimited).
 	steps                  int64         // Steps consumed by the current top-level evaluation.
 	totalSteps             int64         // Steps consumed by all completed top-level evaluations.

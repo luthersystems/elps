@@ -691,7 +691,11 @@ func (d *durableDecoder) function() (*lisp.LVal, error) {
 	if f.Package() != pkgName {
 		return nil, d.errorf("function %s: the global holds a function of package %s", name, f.Package())
 	}
-	return f, nil
+	// The global may hold a stable copy of the function that was saved:
+	// the encoder names a function by its data, which a stable copy
+	// shares.  Only a ~#stable wrapper gives a mark, so the name alone
+	// loads unmarked (tagStable).
+	return lisp.UnmarkStable(f), nil
 }
 
 // stableFunction reads the function after "~#stable" and returns it marked

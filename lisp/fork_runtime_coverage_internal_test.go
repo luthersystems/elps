@@ -94,8 +94,9 @@ var forkRuntimeFieldPolicy = map[string]string{
 	// A native walk (EnterNative) in progress; zero between evaluations.
 	"nativeDepth": "not-carried",
 	// A stable call (CallStable) in progress; zero between evaluations.
-	"stableDepth": "not-carried",
-	"nativeWork":  "not-carried",
+	"stableDepth":     "not-carried",
+	"stableExpanding": "not-carried",
+	"nativeWork":      "not-carried",
 	// Free storage of one VM.  A new VM starts with none: two VMs that
 	// shared a free list would hand one list to two calls.
 	"callLists": "not-carried",

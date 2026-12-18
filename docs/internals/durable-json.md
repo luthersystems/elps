@@ -540,6 +540,10 @@ a function that loaded from one of them alone would load unmarked, and a host
 that calls it through `LEnv.CallStable`, such as a cache that keeps its
 answers, would refuse it after a load.
 
+A load of `FUNCTION` alone always gives an unmarked function, even when
+the global a `~#fn` names holds a stable copy: the encoder names a function
+by its data, which the copy shares, so the name says nothing about the mark.
+
 A dump writes a marked function as `["~#stable",FUNCTION]`, where
 `FUNCTION` is the form the table above gives it. A load reads `FUNCTION`
 and marks the result with `lisp.MarkStable`. An unmarked function has no

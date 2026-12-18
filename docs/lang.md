@@ -594,8 +594,11 @@ These raise `impure-call`, and the builtin does not run:
 |---------|----------|
 | Mutating any value or binding | `assoc!`, `append!`, `set!`, `stable-sort`, `elpspath:?set!` |
 | Changing global or host state | `set`, `defun`, `json:use-string-numbers`, a ledger write |
-| Taking a name from the runtime's symbol counter | `gensym`, `curry-function`, `trace`, the `s:` validator constructors such as `s:gt` |
+| Taking a name from the runtime's symbol counter | `gensym` (except while a macro expands), `curry-function`, `trace`, the `s:` validator constructors such as `s:gt` |
 | A host builtin the host has not classified | |
+
+A macro used inside a stable function may call `gensym` while it expands,
+to name a temporary of its expansion. The code the expansion runs may not.
 
 The rule is strict. A stable function may not mutate even a value it made
 itself. Use the copying form instead: `assoc` for `assoc!`, `append` for

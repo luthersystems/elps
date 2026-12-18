@@ -208,7 +208,11 @@ func (env *LEnv) CallStable(fn *LVal, args ...*LVal) (*LVal, error) {
 	}
 	r := env.Runtime
 	r.stableDepth++
-	defer func() { r.stableDepth-- }()
+	// Only an expansion the stable call itself starts may gensym (see
+	// builtinGensym), so an expansion around this call does not count.
+	expanding := r.stableExpanding
+	r.stableExpanding = 0
+	defer func() { r.stableDepth--; r.stableExpanding = expanding }()
 	return env.CallValue(fn, args...)
 }
 
@@ -321,6 +325,22 @@ func MarkStable(f *LVal) *LVal {
 	cp := &LVal{}
 	*cp = *f
 	cp.stable = true
+	return cp
+}
+
+// UnmarkStable returns f without the stable mark: f itself when it is not
+// marked, else a new header over the same function data with the mark
+// cleared.  It exists for the durable JSON decoder.  A saved function that
+// was not marked is written by the name of a global, and that global may
+// hold a stable copy of it; the loaded function must not gain a promise
+// the program never made for it.
+func UnmarkStable(f *LVal) *LVal {
+	if f == nil || f.Type != LFun || !f.stable {
+		return f
+	}
+	cp := &LVal{}
+	*cp = *f
+	cp.stable = false
 	return cp
 }
 
@@ -491,7 +511,10 @@ var langEffects = map[string]Effect{
 	"define-condition": EffectWrites, "export": EffectWrites,
 	"in-package": EffectWrites, "use-package": EffectWrites,
 	"load-bytes": EffectWrites, "load-file": EffectWrites,
-	"load-string": EffectWrites, "gensym": EffectWrites,
+	"load-string": EffectWrites,
+	// gensym checks itself: it may run while a macro inside the stable
+	// call expands, and nowhere else in one (builtinGensym).
+	"gensym": EffectChecked,
 	// These two expand with a fresh name from the runtime's symbol counter,
 	// the counter gensym advances.  A host that reused a stable answer
 	// instead of calling again would leave the counter, and every later

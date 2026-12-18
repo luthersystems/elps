@@ -364,3 +364,26 @@ func TestFunEffect(t *testing.T) {
 	assert.Equal(t, "7", mustLoad(t, env, `(call-stable f)`).String())
 	assert.Equal(t, lisp.Int(3), lisp.FunEffect(lisp.Int(3), lisp.EffectPure), "a non-function is returned as is")
 }
+
+// TestCallStableGensymInMacroExpansion: a macro that makes a hygienic
+// temporary with gensym may expand inside a stable call, because a name
+// made there is a variable of the expansion.  gensym in the code the
+// expansion runs is still refused, and so is gensym in a stable call that a
+// macro's own expander makes: only an expansion the stable call starts
+// counts.
+func TestCallStableGensymInMacroExpansion(t *testing.T) {
+	env, _ := stableEnv(t)
+	mustLoad(t, env, `(defmacro twice (x)
+  (let ([g (gensym)])
+    (quasiquote (let ([(unquote g) (unquote x)]) (+ (unquote g) (unquote g))))))`)
+	mustLoad(t, env, `(defmacro runtime-gensym () (quote (gensym)))`)
+	mustLoad(t, env, `(set 'f (stable (lambda (y) (twice y))))`)
+	assert.Equal(t, "4", mustLoad(t, env, `(call-stable f 2)`).String())
+
+	mustLoad(t, env, `(set 'g (stable (lambda () (runtime-gensym))))`)
+	requireImpure(t, load(t, env, `(call-stable g)`))
+
+	mustLoad(t, env, `(set 'h (stable (lambda () (gensym))))`)
+	mustLoad(t, env, `(defmacro expand-with-stable () (call-stable h) 1)`)
+	requireImpure(t, load(t, env, `(expand-with-stable)`))
+}

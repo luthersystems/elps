@@ -969,7 +969,20 @@ func builtinSet(env *LEnv, v *LVal) *LVal {
 	return env.GetGlobal(v.Cells[0])
 }
 
+// builtinGensym is (gensym).  It advances the runtime's symbol counter, so
+// a host that reused a stable answer instead of calling again would leave
+// the counter, and every later generated name, different from a run
+// without reuse: inside a stable call it is refused.  The exception is a
+// macro expanding inside the stable call.  A macro that makes a hygienic
+// temporary with gensym is ordinary, and refusing it made every stable
+// function that used one fail.  A name made there is a variable of the
+// expansion, which the program does not keep or compare; and every
+// endorser runs the same calls with the same reuse, so the counter still
+// agrees between them.
 func builtinGensym(env *LEnv, args *LVal) *LVal {
+	if r := env.Runtime; r.InStable() && r.stableExpanding == 0 {
+		return env.ImpureCall("lisp:gensym")
+	}
 	return env.GenSym()
 }
 

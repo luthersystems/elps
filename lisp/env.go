@@ -2282,6 +2282,12 @@ func (env *LEnv) macroCall(ctx context.Context, fun, args *LVal) *LVal {
 	// The macro gets a copy of args (bind, not bindOwned): args.Cells is
 	// read below, as the arguments the in-place locate stops at and as the
 	// debugger's record of them, and a Go macro may rewrite its own list.
+	// gensym may run while a macro expands inside a stable call
+	// (builtinGensym).
+	if rt := env.Runtime; rt.stableDepth != 0 {
+		rt.stableExpanding++
+		defer func() { rt.stableExpanding-- }()
+	}
 	r := env.call(ctx, fun, args, false)
 	if r != nil && r.Type == LMarkTerminal {
 		t, lerr := env.beginTerminal(ctx, r)
