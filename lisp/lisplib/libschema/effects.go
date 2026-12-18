@@ -51,8 +51,9 @@ var effects = map[string]lisp.Effect{
 
 // recordEffects classifies the record builtins.  The % functions register a
 // type or a method in the runtime, which outlives the call, so they are
-// Writes.  set-field! changes the record it is given.  The rest read a
-// record.
+// Writes.  ref builds a validator, which takes a name from the runtime's
+// symbol counter as the other validator constructors do, so it is Writes
+// too.  set-field! changes the record it is given.  The rest read a record.
 var recordEffects = map[string]lisp.Effect{
 	"%make-record":    lisp.EffectWrites,
 	"%add-method":     lisp.EffectWrites,
@@ -61,7 +62,7 @@ var recordEffects = map[string]lisp.Effect{
 	"fields":          lisp.EffectPure,
 	"is?":             lisp.EffectPure,
 	"as":              lisp.EffectPure,
-	"ref":             lisp.EffectPure,
+	"ref":             lisp.EffectWrites,
 	"record?":         lisp.EffectPure,
 }
 

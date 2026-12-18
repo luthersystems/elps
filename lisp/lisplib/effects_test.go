@@ -7,6 +7,7 @@ import (
 
 	"github.com/luthersystems/elps/lisp"
 	"github.com/luthersystems/elps/lisp/lisplib"
+	"github.com/luthersystems/elps/lisp/lisplib/libschema"
 	"github.com/luthersystems/elps/lisp/lisplib/libtesting"
 	"github.com/luthersystems/elps/parser"
 	"github.com/stretchr/testify/assert"
@@ -86,4 +87,53 @@ func TestLibraryFunctionValuesAreClassified(t *testing.T) {
 	v, err := env.CallStable(f)
 	require.NoError(t, err)
 	assert.False(t, v.IsError(), "%v", v)
+}
+
+// TestStableReachesHostSchemaValues checks the schema values a host makes
+// in Go.  A validator is applied by s:validate without going through the
+// evaluator, so libschema applies the guard itself: an unclassified one is
+// refused and a classified one runs.  A Go record's getter and type run;
+// a method runs only when its spec gives it a stable class.  (s:ref T)
+// builds a validator, so it is refused like the other constructors.
+func TestStableReachesHostSchemaValues(t *testing.T) {
+	env := lisp.NewEnv(nil)
+	env.Runtime.Reader = parser.NewReader()
+	require.True(t, lisp.InitializeUserEnv(env).IsNil())
+	require.True(t, lisplib.LoadLibrary(env).IsNil())
+	require.True(t, env.InPackage(lisp.String(lisp.DefaultUserPackage)).IsNil())
+	// applyConstraint passes the value itself, not an argument list.
+	anything := func(_ *lisp.LEnv, v *lisp.LVal) *lisp.LVal { return v }
+	env.PutGlobal(lisp.Symbol("host-v"), libschema.NewValidator(lisp.Formals("x"), anything))
+	env.PutGlobal(lisp.Symbol("pure-v"), lisp.FunEffect(libschema.NewValidator(lisp.Formals("x"), anything), lisp.EffectPure))
+	ret := func(_ *lisp.LEnv, _ libschema.Record, _ []*lisp.LVal) *lisp.LVal { return lisp.Int(1) }
+	rt, err := libschema.NewRecordType(libschema.RecordSpec{
+		Package: "user", Name: "order",
+		Fields: []libschema.FieldSpec{{Name: "status", Getter: true}},
+		Methods: []libschema.MethodSpec{
+			{Name: "peek", Call: ret, Effect: lisp.EffectPure},
+			{Name: "touch", Call: ret},
+		},
+		Default: func(_ *lisp.LEnv, _ libschema.Record, _ *lisp.LVal, _ []*lisp.LVal) *lisp.LVal { return lisp.Int(2) },
+	})
+	require.NoError(t, err)
+	env.PutGlobal(lisp.Symbol("order"), rt.Value())
+	call := func(src string) *lisp.LVal {
+		f := env.LoadString("test", src)
+		require.False(t, f.IsError(), "%v", f)
+		return lisp.ValueOrError(env.CallStable(f))
+	}
+	v := call(`(stable (lambda () (let ([o (order :status "new")]) (list (o 'status) (o 'peek) (s:validate pure-v 1)))))`)
+	assert.Equal(t, `'("new" 1 1)`, v.String())
+	for _, src := range []string{
+		`(stable (lambda () (s:validate host-v 1)))`,
+		`(stable (lambda () ((order :status "new") 'touch)))`,
+		`(stable (lambda () ((order :status "new") 'other)))`,
+		`(stable (lambda () (s:ref order)))`,
+	} {
+		v := call(src)
+		assert.Equal(t, lisp.CondImpureCall, v.Str, "%s: %v", src, v)
+	}
+	// Outside a stable call nothing changes.
+	f := env.LoadString("test", `(list (s:validate host-v 1) ((order :status "new") 'touch))`)
+	assert.Equal(t, `'(1 1)`, f.String())
 }

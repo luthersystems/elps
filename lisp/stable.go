@@ -257,6 +257,24 @@ func FunEffect(v *LVal, e Effect) *LVal {
 	return v
 }
 
+// EffectOf returns the effect class of v, a Go function value, and true.
+// For any other value, a Lisp function included, it returns
+// EffectUnclassified and false: the guard checks a Lisp function's body as
+// it runs, so the function has no class of its own.  A host or library
+// that calls a Go function value directly, not through the evaluator, uses
+// it to apply the guard itself: such a call never reaches LEnv.call, so
+// nothing else would refuse an unclassified function inside CallStable.
+func EffectOf(v *LVal) (Effect, bool) {
+	if v == nil || v.Type != LFun {
+		return EffectUnclassified, false
+	}
+	fd := v.funData()
+	if fd == nil || fd.builtin == nil {
+		return EffectUnclassified, false
+	}
+	return fd.effect, true
+}
+
 // isImpureCall reports whether error val is an impure-call that the catch
 // forms must let through.  Only inside a stable call: outside one, lisp code
 // can still write (error 'impure-call ...), and that forged error must stay

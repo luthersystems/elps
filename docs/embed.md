@@ -666,7 +666,16 @@ and composes with both in any order. The outermost class wins.
 A Go function value made at run time is never registered, so it needs its
 class where it is made. Set `CapturedFun.Effect`, or call `lisp.FunEffect`
 on a value from `FunInPackage` before it is shared. A host validator from
-`libschema.NewValidator` is unclassified for the same reason.
+`libschema.NewValidator` is unclassified for the same reason. `s:validate`
+and the other schema builtins apply a validator without going through the
+evaluator, so they check its class themselves with `lisp.EffectOf`. Do the
+same in a host builtin that calls a Go function value directly.
+
+The objects of a Go record type (`libschema.NewRecordType`) let a stable
+function read a field and call the type. A method runs only when its
+`MethodSpec.Effect` is stable, and `Default` only when
+`RecordSpec.DefaultEffect` is. Both default to refusing, because a method
+is Go code that may set a field.
 
 Use `EffectChecked` for an object whose one function value both reads and
 writes, chosen by a message, such as a storage index that answers `'get`

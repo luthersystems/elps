@@ -616,6 +616,15 @@ func applyConstraint(env *lisp.LEnv, constraint *lisp.LVal, input *lisp.LVal) *l
 			"Value is not a schema constraint: %v. Constraints must be built by the s package (s:int, s:has-key, s:gt, ...) or by libschema.NewValidator; an ordinary function cannot be used as one.",
 			constraint)
 	}
+	// This call skips LEnv.call, and so the guard there.  Apply it here: a
+	// host validator that no one classified may change state, and a stable
+	// function must not reach it through s:validate, s:is?, s:as, s:of or
+	// a field type any more than by calling it.
+	if env.Runtime.InStable() {
+		if e, _ := lisp.EffectOf(constraint); !e.Stable() {
+			return env.ImpureCall(fmt.Sprintf("%s:%s", constraint.Package(), constraint.FID()))
+		}
+	}
 	return constraint.Builtin()(env, input)
 }
 
