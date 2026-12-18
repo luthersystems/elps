@@ -297,12 +297,27 @@ func builtinStable(env *LEnv, args *LVal) *LVal {
 	if f.IsSpecialFun() {
 		return env.Errorf("argument is not a regular function: %v", f.FunType)
 	}
+	return MarkStable(f)
+}
+
+// MarkStable returns f marked stable, as (stable f) does: f itself when it
+// is already marked, else a new header over the same function data, so the
+// caller's f stays unmarked and a registered builtin's header, which a
+// template shares, is never written.  It returns nil when f is not a
+// regular function.
+//
+// It exists for a host that rebuilds a function value from saved data,
+// such as the durable JSON decoder: the mark lives on the header, so a
+// decoder that resolves the function by name gets an unmarked header and
+// must mark it again.  The mark is the program's promise, so mark only a
+// function the program marked when it was saved.
+func MarkStable(f *LVal) *LVal {
+	if f == nil || f.Type != LFun || f.IsSpecialFun() {
+		return nil
+	}
 	if f.stable {
 		return f
 	}
-	// A new header over the same function data: the caller's f stays
-	// unmarked, and a registered builtin's header, which a template shares,
-	// is never written.
 	cp := &LVal{}
 	*cp = *f
 	cp.stable = true

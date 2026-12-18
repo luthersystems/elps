@@ -132,6 +132,7 @@ earlier rules.
 | `~#native` | `["~#native",["NAME",VERSION,PAYLOAD]]` | A native value, saved by the codec registered as `NAME`. |
 | `~#fn` | `["~#fn","PKG:NAME"]` | The function bound to the global `PKG:NAME`. |
 | `~#builtin` | `["~#builtin",["PKG","NAME"]]` | The builtin registered as `PKG:NAME`, whatever that global holds. See [Functions](#functions). |
+| `~#stable` | `["~#stable",FUNCTION]` | `FUNCTION`, marked stable as `(stable f)` marks it. See [Stable functions](#stable-functions). |
 | `~#lit` | `["~#lit",X]` | `X`, a `~#list` or `~#view`, is a program literal. |
 | `~#error` | `["~#error",["CONDITION",[DATA...]]]` | An error value: its condition type and its data. |
 | `~#closure` | `["~#closure",["PKG",ENV,CODE]]` | A lambda of package `PKG` with its captured frames and its code. See [Closures](#closures). |
@@ -373,6 +374,8 @@ function of the value graph alone.
   a codec result whose Go type is not the registered type;
 - a `~#fn` name that is unbound, not a regular function, bound to a
   or bound to a function of another package;
+- a `~#stable` around anything but a regular function, around another
+  `~#stable`, or as the `X` of an `~#obj`;
 - a `~#builtin` that is not `["PKG","NAME"]`, that no registration of the
   loading environment names, or that names a macro or special operator.
   No binding is read;
@@ -527,6 +530,30 @@ on the value, never on what its names bind when it is saved:
 
 The first row wins: a Go function object with a codec is saved through
 its codec, also when a global binds it.
+
+### Stable functions
+
+`(stable f)` marks a function by giving it a new header over the same
+function data, so `f` itself stays unmarked. Every form above names the
+function data: a global, a registration, or a closure's frames and code. So
+a function that loaded from one of them alone would load unmarked, and a host
+that calls it through `LEnv.CallStable`, such as a cache that keeps its
+answers, would refuse it after a load.
+
+A dump writes a marked function as `["~#stable",FUNCTION]`, where
+`FUNCTION` is the form the table above gives it. A load reads `FUNCTION`
+and marks the result with `lisp.MarkStable`. An unmarked function has no
+wrapper, so a document written before the wrapper existed loads as it did.
+
+The wrapper goes around a shared function's `~#obj` or `~#ref`, never
+inside it. A stable copy and the unmarked function it was made from share
+their data: a closure's frames, for one. Each reference keeps its own mark,
+and both still load as one function, so state the closure keeps stays
+shared:
+
+```
+["~#list",[["~#obj",[0,["~#closure",...]]],["~#stable",["~#ref",0]]]]
+```
 
 ### Go function objects
 
