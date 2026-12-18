@@ -55,12 +55,18 @@ var AnalyzerStableMutation = &Analyzer{
 					return
 				}
 				e, ok := lisp.LangEffect(name)
-				if !ok || e.Stable() {
+				what := e.String()
+				switch {
+				case name == "gensym":
+					// Checked: allowed only while a macro expands, and a
+					// stable body's own call is not an expansion.
+					what = "takes a name from the symbol counter"
+				case !ok || e.Stable():
 					return
 				}
 				src := SourceOf(sexpr)
 				run.report(Diagnostic{
-					Message: fmt.Sprintf("%s %s, so a stable function may not call it", name, e),
+					Message: fmt.Sprintf("%s %s, so a stable function may not call it", name, what),
 					Pos:     posFromSource(astutil.SourceLoc(src)),
 					EndPos:  endPosFromNode(src),
 					Notes: []string{"a stable call raises impure-call here; " +

@@ -23,6 +23,12 @@ func TestStableMutation_NamedDefun(t *testing.T) {
 	assertDiagOnLine(t, diags, 2, "set writes")
 }
 
+func TestStableMutation_Gensym(t *testing.T) {
+	diags := lintCheck(t, AnalyzerStableMutation, `(set 'f (stable (lambda () (gensym))))`)
+	assert.Len(t, diags, 1)
+	assertHasDiag(t, diags, "gensym takes a name from the symbol counter")
+}
+
 func TestStableMutation_Negative(t *testing.T) {
 	// Building new values, reading, and mutating outside the stable body
 	// are all fine; so is a quoted form, which is data.
