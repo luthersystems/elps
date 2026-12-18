@@ -2898,18 +2898,18 @@ func builtinInsertSorted(env *LEnv, args *LVal) *LVal {
 		// there); this probe used to Copy both on every step of the search.
 		a, b := item, inCells[i]
 		if keyFun != nil {
-			a = env.callValueFunction(keyFun, Cells{a}.List())
+			a = env.callValueCallback(keyFun, Cells{a}.List())
 			if a.IsError() {
 				sortErr = a
 				return false
 			}
-			b = env.callValueFunction(keyFun, Cells{b}.List())
+			b = env.callValueCallback(keyFun, Cells{b}.List())
 			if b.IsError() {
 				sortErr = b
 				return false
 			}
 		}
-		ok := env.callValueFunction(p, Cells{a, b}.List())
+		ok := env.callValueCallback(p, Cells{a, b}.List())
 		if ok.IsError() {
 			sortErr = ok
 			return false
@@ -2971,7 +2971,7 @@ func builtinSearchSorted(env *LEnv, args *LVal) *LVal {
 		// builtin hands its callback arguments over; evaluating an
 		// S-expression here would call the predicate through a path that
 		// charges no step of its own for a native callback.
-		ok := env.callValueFunction(p, Cells{SharedInt(i)}.List())
+		ok := env.callValueCallback(p, Cells{SharedInt(i)}.List())
 		if ok.IsError() {
 			sortErr = ok
 			return false
@@ -4058,7 +4058,7 @@ func builtinAllP(env *LEnv, args *LVal) *LVal {
 		return env.Errorf("second argument is not a proper sequence: %v", list.Type)
 	}
 	for _, v := range seqCells(list) {
-		ok := env.callValueFunction(pred, Cells{v}.List())
+		ok := env.callValueCallback(pred, Cells{v}.List())
 		if ok.IsError() {
 			return ok
 		}
@@ -4085,7 +4085,7 @@ func builtinAnyP(env *LEnv, args *LVal) *LVal {
 		return env.Errorf("second argument is not a list: %v", list.Type)
 	}
 	for _, v := range seqCells(list) {
-		ok := env.callValueFunction(pred, Cells{v}.List())
+		ok := env.callValueCallback(pred, Cells{v}.List())
 		if ok.IsError() {
 			return ok
 		}

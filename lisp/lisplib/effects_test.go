@@ -137,3 +137,39 @@ func TestStableReachesHostSchemaValues(t *testing.T) {
 	f := env.LoadString("test", `(list (s:validate host-v 1) ((order :status "new") 'touch))`)
 	assert.Equal(t, `'(1 1)`, f.String())
 }
+
+// TestRecordCheckStable checks that a record's :check the program marked
+// stable runs with the stable guard on (libschema runRecordCheck): a check
+// that changes state is refused where it does it, and one that only reads
+// the object still checks it.  An unmarked :check runs as before.
+func TestRecordCheckStable(t *testing.T) {
+	env := lisp.NewEnv(nil)
+	env.Runtime.Reader = parser.NewReader()
+	require.True(t, lisp.InitializeUserEnv(env).IsNil())
+	require.True(t, lisplib.LoadLibrary(env).IsNil())
+	load := func(src string) *lisp.LVal { return env.LoadString("test", src) }
+	require.False(t, load(`
+(set 'n 0)
+(set 'counting (lambda (o) (set! n (+ n 1))))
+(set 'R (s:make-record "R" (s:has-key "x" s:int) :check (stable counting)))
+(set 'U (s:make-record "U" (s:has-key "x" s:int) :check counting))
+(set 'Q (s:make-record "Q" (s:has-key "x" s:int)
+  :check (stable (lambda (o) (when (> (o 'x) 10) (error 'too-big (o 'x)))))))
+`).IsError())
+
+	v := load(`(R :x 1)`)
+	require.True(t, v.IsError(), "%v", v)
+	assert.Equal(t, lisp.CondImpureCall, v.Str, "%v", v)
+	assert.Equal(t, "0", load(`n`).String(), "the refused set! must not run")
+	assert.False(t, env.Runtime.InStable())
+
+	v = load(`(U :x 1)`)
+	require.False(t, v.IsError(), "%v", v)
+	assert.Equal(t, "1", load(`n`).String())
+
+	v = load(`(Q :x 1)`)
+	require.False(t, v.IsError(), "%v", v)
+	v = load(`(Q :x 11)`)
+	require.True(t, v.IsError())
+	assert.Equal(t, "too-big", v.Str, "%v", v)
+}

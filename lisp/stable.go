@@ -44,10 +44,11 @@ package lisp
 //     are stable: the callbacks they run are checked as they run.  That is
 //     why composing stable functions is stable without anyone proving it.
 //
-//   - The check runs only inside CallStable, the only place anything relies
-//     on the promise.  A stable function called directly from Lisp runs
-//     unchecked, exactly as it did before it was marked, so marking a
-//     function changes nothing until a host relies on the mark.  A host
+//   - The check runs inside CallStable, where a host relies on the
+//     promise, and when a core builtin calls a marked callback (see
+//     "Marked callbacks of the core builtins" below).  A stable function
+//     called directly from Lisp runs unchecked, exactly as it did before it
+//     was marked.  A host
 //     that reuses answers changes how many times the callback runs, and so
 //     its step count: that is why the reuse is opt-in, through the mark,
 //     and never inferred.
@@ -207,13 +208,65 @@ func (env *LEnv) CallStable(fn *LVal, args ...*LVal) (*LVal, error) {
 		return nil, errorOf(env.Errorf("function is not stable"))
 	}
 	r := env.Runtime
+	defer r.exitStable(r.enterStable())
+	return env.CallValue(fn, args...)
+}
+
+// enterStable turns the guard on for one stable call and returns what
+// exitStable needs to put back.  Only an expansion the stable call itself
+// starts may gensym (see builtinGensym), so an expansion around this call
+// does not count: the count starts again at zero.
+func (r *Runtime) enterStable() int {
 	r.stableDepth++
-	// Only an expansion the stable call itself starts may gensym (see
-	// builtinGensym), so an expansion around this call does not count.
 	expanding := r.stableExpanding
 	r.stableExpanding = 0
-	defer func() { r.stableDepth--; r.stableExpanding = expanding }()
-	return env.CallValue(fn, args...)
+	return expanding
+}
+
+// exitStable ends the stable call enterStable began.
+func (r *Runtime) exitStable(expanding int) {
+	r.stableDepth--
+	r.stableExpanding = expanding
+}
+
+// Marked callbacks of the core builtins.
+//
+// Why.  A comparator, key function or predicate that changes state breaks
+// the builtin that calls it, and quietly: a comparator that appends to a
+// list it captured, or counts its calls, gives a sort order that depends
+// on how many comparisons the sort made.  The comparator-mutation lint
+// check finds the plain cases before the code runs.  When the program
+// marks the callback stable, it has made the promise in writing, so the
+// builtin checks it as it calls: map, foldl, foldr, select, reject,
+// stable-sort (its comparator and its key function),
+// insert-sorted, search-sorted, all? and any? call a marked callback with
+// the guard on, as CallStable does, and the first builtin that could
+// change state raises impure-call where the mistake is.
+//
+// An unmarked callback runs exactly as before, with no check and no extra
+// cost but a flag test.  A marked one is held to the promise its mark
+// already made: stable is new in this release, so no released program
+// relied on a marked callback running unchecked.  The builtin
+// still calls the callback every time: elps reuses no answer.  Only
+// callbacks count.  funcall, apply, a threading step and a handler call a
+// function as the call form would, and a stable function called directly
+// runs unchecked (see the package comment above).
+
+// callStableCallback calls the marked callback fun, as callValueFunction
+// does, with the stable guard on.
+func (env *LEnv) callStableCallback(fun, args *LVal) *LVal {
+	r := env.Runtime
+	defer r.exitStable(r.enterStable())
+	return env.callValueFunction(fun, args)
+}
+
+// callValueCallback is callValueFunction for a callback a builtin was
+// handed: a marked one runs with the stable guard on.
+func (env *LEnv) callValueCallback(fun, args *LVal) *LVal {
+	if IsStable(fun) {
+		return env.callStableCallback(fun, args)
+	}
+	return env.callValueFunction(fun, args)
 }
 
 // InStable reports whether a call through LEnv.CallStable is in progress.
@@ -240,8 +293,12 @@ func builtinImpureCall(env *LEnv, _ *LVal) *LVal {
 // state, while Runtime.InStable reports true.  The error is the guard's own,
 // so the catch forms let it through in the same way.
 func (env *LEnv) ImpureCall(what string) *LVal {
-	return env.ErrorConditionf(CondImpureCall,
+	lerr := env.newErrorConditionf(CondImpureCall,
 		"%s may change state, so a stable function cannot call it", what)
+	if stack, ok := lerr.Native.(*CallStack); ok {
+		stack.impure = true //elps:mutates the stack newErrorConditionf just copied for this error, which nothing else holds
+	}
+	return env.notifyError(lerr)
 }
 
 // FunEffect gives v, a Go function value its caller has just built with
@@ -280,16 +337,30 @@ func EffectOf(v *LVal) (Effect, bool) {
 }
 
 // isImpureCall reports whether error val is an impure-call that the catch
-// forms must let through.  Only inside a stable call: outside one, lisp code
-// can still write (error 'impure-call ...), and that forged error must stay
-// an ordinary condition that ignore-errors contains, as a forged
-// internal-panic does (IsInternalPanic).  Inside a stable call a forged one
-// is let through too, which only the stable function's own code can do, and
-// which ends at the host's CallStable like any other error.  The name is
-// compared exactly: DefineCondition refuses impure-call, so no condition can
-// inherit the exemption.
+// forms must let through.
+//
+// A refusal the guard raised (ImpureCall marks its stack) is let through
+// everywhere.  It still is after the stable call returns: a builtin that
+// called a marked callback, or a host's CallStable, hands it back to code
+// outside the stable call, and an ignore-errors there would otherwise drop
+// the broken promise without a word.
+//
+// An impure-call a program wrote, (error 'impure-call ...), is let through
+// only inside a stable call, which only the stable function's own code can
+// do and which ends at the stable call like any other error.  Outside one it
+// stays an ordinary condition that ignore-errors contains, as a forged
+// internal-panic does (IsInternalPanic): a program cannot make an error no
+// handler stops.  The name is compared exactly: DefineCondition refuses
+// impure-call, so no condition can inherit the exemption.
 func isImpureCall(rt *Runtime, val *LVal) bool {
-	return rt.stableDepth != 0 && val.Str == CondImpureCall
+	if val.Str != CondImpureCall {
+		return false
+	}
+	if rt.stableDepth != 0 {
+		return true
+	}
+	stack, ok := val.Native.(*CallStack)
+	return ok && stack != nil && stack.impure
 }
 
 // builtinStable is (stable f).

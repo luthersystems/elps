@@ -2477,7 +2477,7 @@ func (env *LEnv) funCallOwned(fun, args *LVal) *LVal {
 	return result
 }
 
-// callValueFunction1 is callValueFunction for a call with the one argument
+// callValueFunction1 is callValueCallback for a call with the one argument
 // a.  map, select, reject and stable-sort's key call a function once per
 // element, and each call used to build a fresh argument list, which a host
 // builtin's binding then copied again.  When reusesCallList accepts fun,
@@ -2488,6 +2488,10 @@ func (env *LEnv) funCallOwned(fun, args *LVal) *LVal {
 // before.  The step, the context check and the result are the same on both
 // paths.
 func (env *LEnv) callValueFunction1(fun, a *LVal) *LVal {
+	if IsStable(fun) {
+		// A marked callback runs with the guard on (lisp/stable.go).
+		return env.callStableCallback(fun, Cells{a}.List())
+	}
 	if lerr := env.checkLimits(env.evalCtx); lerr != nil {
 		return lerr
 	}
@@ -2508,6 +2512,10 @@ func (env *LEnv) callValueFunction1(fun, a *LVal) *LVal {
 // callValueFunction2 is callValueFunction1 for a call with the two
 // arguments a and b: foldl, foldr and stable-sort's comparison.
 func (env *LEnv) callValueFunction2(fun, a, b *LVal) *LVal {
+	if IsStable(fun) {
+		// A marked callback runs with the guard on (lisp/stable.go).
+		return env.callStableCallback(fun, Cells{a, b}.List())
+	}
 	if lerr := env.checkLimits(env.evalCtx); lerr != nil {
 		return lerr
 	}

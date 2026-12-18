@@ -89,6 +89,7 @@ func TestTemplatePlanFieldPolicy(t *testing.T) {
 		}},
 		{reflect.TypeFor[CallStack](), map[string]string{
 			"renderLimit":      "reset: per-error output cap; instantiated runtimes capture their own policy",
+			"impure":           "reset: marks the stack of an impure-call error the stable guard raised; a live stack never carries it (lisp/stable.go isImpureCall)",
 			"wraps":            "reset: WrapError's lines, set only on a raised error's stack; retained diagnostic stacks are rejected (#629)",
 			"termIdx":          "reset: live terminal-chain index built lazily during VM evaluation; never copied or published (luthersystems/elps#1009)",
 			"termWork":         "reset: work counter of the terminal-chain index paths, read only by tests (luthersystems/elps#1009)",

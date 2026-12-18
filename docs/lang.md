@@ -570,9 +570,10 @@ multiple arguments can be defined by using the anonymous argument symbols `%1`,
 `(stable f)` marks a function as one that changes nothing. A host that sees
 the mark may call the function more than once in one transaction and reuse
 the answers, for example to filter a page of results once per element. The
-mark is checked only when the host calls the function through
-`LEnv.CallStable` (see `docs/embed.md`, "Stable callbacks"). Called directly,
-a stable function behaves as `f` does.
+mark is checked when the host calls the function through `LEnv.CallStable`
+(see `docs/embed.md`, "Stable callbacks"), and when a builtin calls it as a
+callback (see "Stable callbacks of the builtins" below). Called directly, a
+stable function behaves as `f` does.
 
 ```lisp
 (set 'visible? (stable (lambda (doc) (not (get doc "deleted")))))
@@ -620,9 +621,38 @@ function.
 `impure-call` reports a broken promise, so the forms that swallow errors let
 it through: `ignore-errors`, `try` and a catch-all `condition` handler do not
 catch it, and an error from a `with-cleanup` cleanup form does not replace
-it. A `handler-bind` binding that names `impure-call` catches it. The
+it. That holds outside the stable call too, for example around a `map` whose
+stable callback was refused. An `impure-call` a program raises itself with
+`error` is an ordinary error outside a stable call. A `handler-bind` binding that names `impure-call` catches it. The
 refused builtin did not run, so nothing needs undoing. `define-condition`
 cannot name `impure-call`.
+
+#### Stable callbacks of the builtins
+
+A comparator, key function or predicate that changes state breaks the
+builtin that calls it, and without an error. A comparator that counts its
+calls, or appends to a list, gives a sort order that depends on how many
+comparisons the sort made. Mark the callback stable and the builtin checks
+it: a call it makes to a refused builtin raises `impure-call` at that call.
+
+These builtins check a stable callback: `map`, `foldl`, `foldr`, `select`,
+`reject`, `all?`, `any?`, `stable-sort` (the comparator and the key
+function), `insert-sorted` (the same two) and `search-sorted`. A record's
+`:check` function is checked too (see the schema package), so a check
+cannot change the object or anything else while it checks.
+
+```lisp
+;; impure-call: set! in a stable comparator
+(stable-sort (stable (lambda (a b) (set! n (+ n 1)) (< a b))) xs)
+
+;; unmarked: runs as before, with no check
+(stable-sort (lambda (a b) (set! n (+ n 1)) (< a b)) xs)
+```
+
+The builtin still calls the callback every time. elps reuses no answers:
+only the host knows when the data a callback reads has changed. An unmarked
+callback runs exactly as before. `funcall`, `apply` and a direct call run a
+stable function unchecked, as the call form does.
 
 #### Stable is not pure
 
