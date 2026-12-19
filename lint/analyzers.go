@@ -1922,10 +1922,11 @@ var AnalyzerUndefinedSymbol = &Analyzer{
 		if pass.Semantics == nil {
 			return nil
 		}
+		blankSets := blankSetTargets(pass.Exprs)
 		for _, u := range pass.Semantics.Unresolved {
-			if u.Name == lambdalist.Blank {
-				// _ is never bound: (set! _ v) is legal and discards v,
-				// and blank-read reports a read of _.
+			if u.Name == lambdalist.Blank && u.Source != nil && blankSets[[2]int{u.Source.Line, u.Source.Col}] {
+				// (set! _ v) is legal: it discards v, and _ needs no
+				// binding.  A read of _ stays an error here.
 				continue
 			}
 			sev := SeverityError
@@ -1944,6 +1945,29 @@ var AnalyzerUndefinedSymbol = &Analyzer{
 		}
 		return nil
 	},
+}
+
+// blankSetTargets returns the source positions of the _ that set! forms in
+// exprs assign.  Semantic analysis records such a target as an unresolved
+// reference, and it parses the file itself, so undefined-symbol matches the
+// two by position.
+func blankSetTargets(exprs []*lisp.LVal) map[[2]int]bool {
+	var sets map[[2]int]bool
+	w := codewalk.Walker{Visit: func(n *codewalk.Node) bool {
+		if n.Event == lisp.WalkSet && n.Node.Str == lambdalist.Blank {
+			if loc := astutil.SourceLoc(n.Node); loc != nil {
+				if sets == nil {
+					sets = make(map[[2]int]bool)
+				}
+				sets[[2]int{loc.Line, loc.Col}] = true
+			}
+		}
+		return true
+	}}
+	for _, expr := range exprs {
+		w.Walk(expr)
+	}
+	return sets
 }
 
 // AnalyzerDuplicateDefinition warns when the same symbol is defined more than

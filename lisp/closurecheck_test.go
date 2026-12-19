@@ -34,7 +34,8 @@ func TestCheckClosure(t *testing.T) {
 (defun rest (a &rest b) a)
 (defun keys (a &key k) a)
 (defmacro mac (a) a)
-(set 'value 5)`)))
+(set 'value 5)
+(set '_ 6)`)))
 	cases := []struct {
 		name string
 		src  string
@@ -79,6 +80,14 @@ func TestCheckClosure(t *testing.T) {
 			[]string{"calls body, which is not defined", "calls cleanup, which is not defined", "calls cond1, which is not defined"}},
 		{"quasiquote holes", "(lambda (x) (quasiquote (a (unquote (b x)) (unquote-splicing c))))",
 			[]string{"calls b, which is not defined", "reads c, which is not defined"}},
+		// _ binds nothing: every read of it fails, whatever binds _, and
+		// (set! _ v) discards v.
+		{"blank read", `(lambda (_ x) (list _ x))`, []string{"reads _, and _ binds nothing"}},
+		{"blank repeated", `(lambda (_ _ id) id)`, []string{}},
+		{"blank call", `(lambda () (_ 1))`, []string{"calls _, and _ binds nothing"}},
+		{"blank qualified", `(lambda () user:_)`, []string{"reads user:_, and _ binds nothing"}},
+		{"blank set!", `(lambda (x) (set! _ x) x)`, []string{}},
+		{"blank keyword", `(lambda () :_)`, []string{}},
 		{"sorted and once", `(lambda () (zz) (aa) (zz) (aa 1))`, []string{"calls aa, which is not defined", "calls zz, which is not defined"}},
 	}
 	for _, c := range cases {

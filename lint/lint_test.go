@@ -352,10 +352,13 @@ func TestDuplicateBinding_Pattern(t *testing.T) {
 }
 
 // _ is never bound, so a set! of it is legal (it discards the value) and
-// not an undefined symbol.  blank-read reports a read of _.
+// not an undefined symbol.
 func TestUndefinedSymbol_Blank(t *testing.T) {
-	diags := lintCheckSemantic(t, AnalyzerUndefinedSymbol, "(defun g () (set! _ (list 1)) 2)\n(set! _ 3)\n(list _)")
+	diags := lintCheckSemantic(t, AnalyzerUndefinedSymbol, "(defun g () (set! _ (list 1)) 2)\n(set! _ 3)")
 	assertNoDiags(t, diags)
+	// A read of _ that nothing binds is still an error: it always fails.
+	diags = lintCheckSemantic(t, AnalyzerUndefinedSymbol, "(defun f () (car _))")
+	assertDiagOnLine(t, diags, 1, "undefined symbol: _")
 }
 
 // _ binds nothing, so repeating it in one binding list is not a duplicate
