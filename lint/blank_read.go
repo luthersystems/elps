@@ -3,6 +3,8 @@
 package lint
 
 import (
+	"strings"
+
 	"github.com/luthersystems/elps/astutil"
 	"github.com/luthersystems/elps/internal/codewalk"
 	"github.com/luthersystems/elps/internal/lambdalist"
@@ -25,27 +27,28 @@ var AnalyzerBlankRead = &Analyzer{
 		"(lambda (_ _ id) id), and reading it is an error at run time. Give the argument " +
 		"or variable a name to read it. The check does not expand macros: the arguments " +
 		"of a user macro call are checked as code, so a macro that treats _ as data can " +
-		"be reported; suppress that line with ; nolint:blank-read. A form headed by _ is " +
-		"not reported, because an unexpanded definer macro such as " +
-		"(defun-traced f (_ e) ...) looks like a call of _.",
+		"be reported; suppress that line with ; nolint:blank-read. The first list in a " +
+		"form whose head starts with def, such as (defun-traced f (c _) ...), is read as " +
+		"formals, as semantic analysis reads it, and is not reported.",
 	Run: func(pass *Pass) error {
 		// Visit rather than Reference: Reference also receives set!
 		// targets, and (set! _ v) is legal; it discards v, as _ = v does.
 		//
-		// A form headed by _ is skipped, with every _ in it.  Calling _ is
-		// not a real pattern, while a user definer macro the lint cannot
-		// expand, such as (defun-traced f (_ _ e) ...), hands its formals
-		// to the walker as a call form headed by _.
+		// The formals of a user definer macro are skipped (definerFormals):
+		// the lint cannot expand (defun-traced f (c _) ...), so the walker
+		// sees its formals as a call form.
 		var heads map[*lisp.LVal]bool
 		w := codewalk.Walker{
 			Visit: func(n *codewalk.Node) bool {
 				sym := n.Node
-				if n.Event == lisp.WalkForm && len(sym.Cells) > 0 && sym.Cells[0].IsSymbol(lambdalist.Blank) {
-					if heads == nil {
-						heads = make(map[*lisp.LVal]bool)
-					}
-					for _, cell := range sym.Cells {
-						heads[cell] = true
+				if n.Event == lisp.WalkForm {
+					if formals := definerFormals(sym); formals != nil {
+						if heads == nil {
+							heads = make(map[*lisp.LVal]bool)
+						}
+						for _, cell := range formals.Cells {
+							heads[cell] = true
+						}
 					}
 				}
 				if n.Event != lisp.WalkRef || sym.Type != lisp.LSymbol || !isBlankRead(sym.Str) || heads[sym] {
@@ -79,4 +82,34 @@ func isBlankRead(name string) bool {
 		}
 	}
 	return false
+}
+
+// definerFormals returns the list that holds formals in a form that may be
+// an unexpanded definer macro, or nil.  It follows the def prefix rule that
+// semantic analysis uses (analysis/analyzer.go): in a form whose head, after
+// any package prefix, starts with def, the first list after the head is the
+// formals.  It also treats a form headed by _ as formals, because calling _
+// is not a real pattern while an unexpanded macro's formals list can start
+// with _.  The built-in definers bind their formals, so the walker reports no
+// read in them and marking them changes nothing.
+func definerFormals(form *lisp.LVal) *lisp.LVal {
+	if form.Type != lisp.LSExpr || len(form.Cells) == 0 || form.Cells[0].Type != lisp.LSymbol {
+		return nil
+	}
+	head := form.Cells[0].Str
+	if head == lambdalist.Blank {
+		return form
+	}
+	if i := strings.LastIndexByte(head, ':'); i >= 0 {
+		head = head[i+1:]
+	}
+	if !strings.HasPrefix(head, "def") {
+		return nil
+	}
+	for _, cell := range form.Cells[1:] {
+		if cell.Type == lisp.LSExpr && !cell.IsQuoted() {
+			return cell
+		}
+	}
+	return nil
 }

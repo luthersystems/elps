@@ -517,6 +517,12 @@ func TestBlankFormal(t *testing.T) {
 		{`(set '_ 1) ((lambda (_ _) _) 2 3)`, blankRead},
 		{`(set '_ 1) user:_`, blankRead},
 		{`(set '_ 1) _`, blankRead},
+		// A function designator resolves through the package too.
+		{`(defun _ (x) x) (funcall '_ 1)`, blankRead},
+		{`(defun _ (x) x) (map 'list '_ '(1))`, blankRead},
+		// set returns the value it was given, as for any other name.
+		{`(set '_ 1)`, "1"},
+		{`(set 'user:_ 1)`, "1"},
 		// Assigning _ discards the value, as Go's _ = v does.
 		{`(set! _ 1)`, "()"},
 		{`(let* ((_ 1) (_ 2) (x 3)) x)`, "3"},

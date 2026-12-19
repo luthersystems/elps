@@ -905,6 +905,12 @@ func (env *LEnv) GetGlobal(k *LVal) *LVal {
 		}
 		return pieces
 	}
+	if name == lambdalist.Blank && (n == 1 || ns != "") {
+		// funcall, map and the other builtins that take a function
+		// designator resolve it here, so '_ cannot reach a package binding
+		// of _ either (see errBlankRead).
+		return env.errBlankRead(k)
+	}
 	if n == 2 {
 		if ns == "" {
 			// keyword

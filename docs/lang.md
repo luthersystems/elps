@@ -355,7 +355,8 @@ blank identifier:
   `_` too, so `(lambda (c &rest _) (car _))` fails when it reads `_`. Give the
   argument a name, such as `rest`, to read it.
 - `(set! _ v)` discards `v`. A package binding made by `(set '_ v)` cannot be
-  read, also as `pkg:_`.
+  read: not as `_`, not as `pkg:_` and not through a function designator such
+  as `(funcall '_ x)`.
 
 The `blank-read` lint check reports each read of `_` before the program runs.
 
