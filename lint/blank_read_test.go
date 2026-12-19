@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // Every read the runtime refuses is reported: through a single _, a repeated
@@ -61,6 +62,8 @@ func TestBlankRead_Negative(t *testing.T) {
 		"(defun-traced handler (_ _ e) e)",
 		"(defun-traced handler (c _) c)",
 		"(defun-traced on-error (c &rest _) c)",
+		"(mylib:defendpoint handler (c _) (print c) c)",
+		"(s:defmethod point area (x _) (print x))",
 	} {
 		t.Run(src, func(t *testing.T) {
 			assertNoDiags(t, lintCheck(t, AnalyzerBlankRead, src))
@@ -70,4 +73,26 @@ func TestBlankRead_Negative(t *testing.T) {
 
 func TestBlankRead_Nolint(t *testing.T) {
 	assertNoDiags(t, lintCheck(t, AnalyzerBlankRead, "(lambda (&rest _) (car _)) ; nolint:blank-read"))
+}
+
+// In a call of a user macro, a _ may be one the macro binds, so it is a
+// warning there.  The same read outside a macro call is an error.
+func TestBlankRead_MacroCall(t *testing.T) {
+	src := "(defmacro route (name formals &rest body) (quasiquote (defun (unquote name) (unquote formals) (unquote-splicing body))))\n" +
+		"(route p (req _) (print req))\n" +
+		"(defun f (c &rest _) (car _))"
+	diags := lintCheck(t, AnalyzerBlankRead, src)
+	require.Len(t, diags, 2)
+	assert.Equal(t, SeverityWarning, diags[0].Severity)
+	assert.Equal(t, 2, diags[0].Pos.Line)
+	assert.Equal(t, SeverityError, diags[1].Severity)
+	assert.Equal(t, 3, diags[1].Pos.Line)
+}
+
+// With semantic analysis, a read is still reported and a set! target is
+// still not.
+func TestBlankRead_Semantic(t *testing.T) {
+	diags := lintCheckSemantic(t, AnalyzerBlankRead, "(defun f (c &rest _) (car _))\n(set! _ 1)\n(defun g (_ _ id) id)")
+	assert.Len(t, diags, 1)
+	assertDiagOnLine(t, diags, 1, "cannot use _ as value")
 }
