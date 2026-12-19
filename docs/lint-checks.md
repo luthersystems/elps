@@ -1085,31 +1085,27 @@ never flagged.
 
 ### `blank-read`
 
-**Reports a read of the blank name `_`.**
+**Warns about a read of the blank name `_`.**
 
 `_` works like Go's blank identifier. A lambda list may repeat it, it binds
 nothing, and reading it is an error at run time (`cannot use _ as value`).
-This check finds each read before the program runs. Code written when a
-single `_` was an ordinary name needs this check to migrate.
+This check finds reads before the program runs. Use it to migrate code
+written when a single `_` was an ordinary name.
 
-The check does not expand macros. It checks the arguments of a user macro
-call as code, so a macro that uses `_` as data can be reported. Suppress
-that line with `; nolint:blank-read`.
+The check is a warning because it does not expand user macros. A macro call
+can bind `_` as a parameter, as `(route "p" (req _) ...)` can, and the check
+cannot tell that from a read. Suppress such a line with
+`; nolint:blank-read`.
 
-A form whose head starts with `def`, after any package prefix, may be an unexpanded definer macro such
-as `defun-traced`. The check skips the list that semantic analysis reads as
-its formals: in a form of four or more cells, `()` after a name, or else the
-first list of symbols before the last cell. The built-in `defun`,
-`defmacro`, `defconst` and `deftype` are excluded. So a read inside a call such
-as `(default-to 1 (car _) x)` is not reported; the runtime still refuses it.
-
-In the arguments of a call of a user macro, a read is a warning. The macro
-may bind that `_` as a parameter, as `(route "p" (req _) ...)` can. The
-check knows the macros the file defines, and with `--workspace` every macro
-of the workspace.
+In a form of four or more cells whose head starts with `def` (after any
+package prefix), the check skips the list that semantic analysis reads as
+formals: `()` after a name, or else the first list of symbols before the
+last cell. So `(defun-traced f (c _) ...)` is not reported, and a read
+inside a call such as `(default-to 1 (car _) x)` is missed. The runtime
+still refuses it.
 
 ```lisp
-;; ERROR: reads _
+;; WARNING: reads _
 (handler-bind ((condition (lambda (c &rest _) (car _)))) (f))
 
 ;; OK: name the argument to read it

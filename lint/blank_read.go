@@ -5,57 +5,44 @@ package lint
 import (
 	"strings"
 
-	"github.com/luthersystems/elps/analysis"
 	"github.com/luthersystems/elps/astutil"
 	"github.com/luthersystems/elps/internal/codewalk"
 	"github.com/luthersystems/elps/internal/lambdalist"
 	"github.com/luthersystems/elps/lisp"
 )
 
-// AnalyzerBlankRead reports a read of the blank name _.
+// AnalyzerBlankRead warns about a read of the blank name _.
 //
 // The runtime treats _ as Go treats its blank identifier: a lambda list may
 // repeat it, it binds nothing, and reading it is an error.  Before that rule
 // a single _ was an ordinary name, so code such as
 // (lambda (c &rest _) (car _)) ran and now fails when it reads _.  This
-// check finds such reads before the program runs, which is the migration
-// path for code written against the old rule.
+// check finds such reads before the program runs, as a migration aid.
+//
+// It is a warning because the runtime error is the rule and this check does
+// not expand user macros.  A macro call may bind _ as a parameter in its
+// arguments, and the check cannot tell that from a read.
 var AnalyzerBlankRead = &Analyzer{
 	Name:     "blank-read",
-	Severity: SeverityError,
-	Doc: "Report a read of the blank name _.\n\n" +
+	Severity: SeverityWarning,
+	Doc: "Warn about a read of the blank name _.\n\n" +
 		"_ binds nothing, like Go's blank identifier: a lambda list may repeat it, as in " +
 		"(lambda (_ _ id) id), and reading it is an error at run time. Give the argument " +
-		"or variable a name to read it. The check does not expand macros: the arguments " +
-		"of a user macro call are checked as code, so a macro that treats _ as data can " +
-		"be reported; suppress that line with ; nolint:blank-read. In a form whose head " +
-		"starts with def, such as (defun-traced f (c _) ...), the list semantic analysis " +
-		"reads as formals is not reported. In the arguments of a call of a user macro " +
-		"(defined in the file, or known with --workspace) a read is a warning, since the " +
-		"macro may bind that _.",
+		"or variable a name to read it. The check does not expand user macros, so a _ " +
+		"that a macro call binds as a parameter can be reported; suppress that line with " +
+		"; nolint:blank-read. In a form whose head starts with def, such as " +
+		"(defun-traced f (c _) ...), the list semantic analysis reads as formals is not " +
+		"reported.",
 	Run: func(pass *Pass) error {
-		macros := userMacroNames(pass)
-		// The walker reports a defmacro's name before any call of it that
-		// follows in the file, as a definition must precede its use.
 		// heads holds the cells of definer formals (definerFormals): the
 		// lint cannot expand (defun-traced f (c _) ...), so the walker sees
 		// those formals as a call form.
 		var heads map[*lisp.LVal]bool
-		// macroDepths is the depth of each enclosing call of a user macro.
-		// A _ in such a call's arguments may be one the macro binds, as in
-		// (route "p" (req _) ...), so it is a warning there.
-		var macroDepths []int
 		w := codewalk.Walker{
 			// Visit rather than Reference: Reference also receives set!
 			// targets, and (set! _ v) is legal; it discards v, as _ = v does.
 			Visit: func(n *codewalk.Node) bool {
-				for len(macroDepths) > 0 && macroDepths[len(macroDepths)-1] >= n.Depth {
-					macroDepths = macroDepths[:len(macroDepths)-1]
-				}
 				sym := n.Node
-				if n.Event == lisp.WalkDefine && n.Op == "defmacro" && sym.Type == lisp.LSymbol {
-					macros[sym.Str] = true
-				}
 				// Op is empty for a function or user macro call; the walker
 				// binds a built-in form's formals itself.
 				if n.Event == lisp.WalkForm && n.Op == "" {
@@ -67,24 +54,19 @@ var AnalyzerBlankRead = &Analyzer{
 							heads[cell] = true
 						}
 					}
-					if len(sym.Cells) > 0 && sym.Cells[0].Type == lisp.LSymbol && macros[sym.Cells[0].Str] {
-						macroDepths = append(macroDepths, n.Depth)
-					}
 				}
 				if n.Event != lisp.WalkRef || sym.Type != lisp.LSymbol || !isBlankRead(sym.Str) || heads[sym] {
 					return true
 				}
-				d := Diagnostic{
+				pass.Report(Diagnostic{
 					Message: "cannot use _ as value: _ binds nothing",
 					Pos:     posFromSource(astutil.SourceLoc(sym)),
 					EndPos:  endPosFromNode(sym),
-					Notes:   []string{"give the argument or variable a name, such as rest or ignored, to read it"},
-				}
-				if len(macroDepths) > 0 {
-					d.Severity = SeverityWarning
-					d.Notes = append(d.Notes, "inside a macro call: if the macro binds this _ as a parameter, it is not a read")
-				}
-				pass.Report(d)
+					Notes: []string{
+						"give the argument or variable a name, such as rest or ignored, to read it",
+						"if a macro call binds this _ as a parameter, it is not a read",
+					},
+				})
 				return true
 			},
 		}
@@ -93,20 +75,6 @@ var AnalyzerBlankRead = &Analyzer{
 		}
 		return nil
 	},
-}
-
-// userMacroNames returns the macros semantic analysis knows of, when it ran
-// (--workspace).  The walk adds the macros the file defines.
-func userMacroNames(pass *Pass) map[string]bool {
-	names := make(map[string]bool)
-	if sem := pass.Semantics; sem != nil {
-		for _, sym := range sem.Symbols {
-			if sym.Kind == analysis.SymMacro && !sym.External {
-				names[sym.Name] = true
-			}
-		}
-	}
-	return names
 }
 
 // isBlankRead reports whether a referenced symbol reads _, unqualified or

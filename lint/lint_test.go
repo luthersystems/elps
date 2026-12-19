@@ -351,6 +351,13 @@ func TestDuplicateBinding_Pattern(t *testing.T) {
 	assert.Empty(t, lintCheck(t, AnalyzerDuplicateBinding, `(let* ([(list a) (list 1)] [a 2]) a)`))
 }
 
+// _ is never bound, so a set! of it is legal (it discards the value) and
+// not an undefined symbol.  blank-read reports a read of _.
+func TestUndefinedSymbol_Blank(t *testing.T) {
+	diags := lintCheckSemantic(t, AnalyzerUndefinedSymbol, "(defun g () (set! _ (list 1)) 2)\n(set! _ 3)\n(list _)")
+	assertNoDiags(t, diags)
+}
+
 // _ binds nothing, so repeating it in one binding list is not a duplicate
 // (the blank-read check covers reading it).
 func TestDuplicateBinding_Blank(t *testing.T) {
@@ -2702,7 +2709,7 @@ func TestSeverity_AnalyzerDefaults(t *testing.T) {
 		"defun-structure":               SeverityError,
 		"lambda-list":                   SeverityError,
 		"duplicate-binding":             SeverityWarning,
-		"blank-read":                    SeverityError,
+		"blank-read":                    SeverityWarning,
 		"duplicate-keyword":             SeverityWarning,
 		"handler-order":                 SeverityWarning,
 		"record-set-outside-method":     SeverityWarning,

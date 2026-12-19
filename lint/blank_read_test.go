@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // Every read the runtime refuses is reported: through a single _, a repeated
@@ -75,20 +74,6 @@ func TestBlankRead_Negative(t *testing.T) {
 
 func TestBlankRead_Nolint(t *testing.T) {
 	assertNoDiags(t, lintCheck(t, AnalyzerBlankRead, "(lambda (&rest _) (car _)) ; nolint:blank-read"))
-}
-
-// In a call of a user macro, a _ may be one the macro binds, so it is a
-// warning there.  The same read outside a macro call is an error.
-func TestBlankRead_MacroCall(t *testing.T) {
-	src := "(defmacro route (name formals &rest body) (quasiquote (defun (unquote name) (unquote formals) (unquote-splicing body))))\n" +
-		"(route p (req _) (print req))\n" +
-		"(defun f (c &rest _) (car _))"
-	diags := lintCheck(t, AnalyzerBlankRead, src)
-	require.Len(t, diags, 2)
-	assert.Equal(t, SeverityWarning, diags[0].Severity)
-	assert.Equal(t, 2, diags[0].Pos.Line)
-	assert.Equal(t, SeverityError, diags[1].Severity)
-	assert.Equal(t, 3, diags[1].Pos.Line)
 }
 
 // With semantic analysis, a read is still reported and a set! target is

@@ -1923,6 +1923,11 @@ var AnalyzerUndefinedSymbol = &Analyzer{
 			return nil
 		}
 		for _, u := range pass.Semantics.Unresolved {
+			if u.Name == lambdalist.Blank {
+				// _ is never bound: (set! _ v) is legal and discards v,
+				// and blank-read reports a read of _.
+				continue
+			}
 			sev := SeverityError
 			notes := []string{fmt.Sprintf("'%s' is not defined in any enclosing scope; did you mean a different name?", u.Name)}
 			if u.InsideMacroCall {
