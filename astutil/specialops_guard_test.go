@@ -50,6 +50,7 @@ var specialOpAllowlist = map[string]string{
 	"formatter/rules.go:DefaultRules":                           "form-specific indentation configuration",
 	"internal/fuzzseed/evalseed.go:EvalTerminating":             "names test seeds after the forms they exercise",
 	"internal/testforms/testforms.go:var forms":                 "test-registration vocabulary",
+	"lint/blank_read.go:var AnalyzerBlankRead":                  "reads walker WalkDefine events to learn the file's macros",
 	"lint/analyzers.go:checkLispBindings":                       "checks writes to the sealed lisp package",
 	"lint/analyzers.go:hasUnquote":                              "finds the unquote markers of a macro template in a let binding pattern, by the bare spellings macro.go reads",
 	"lint/analyzers.go:isDeprecatedDefinition":                  "recognizes definition annotations",

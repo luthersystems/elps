@@ -25,6 +25,8 @@ func TestBlankRead_Positive(t *testing.T) {
 		// Only a def form's formals are skipped.
 		{"(with-foo (c _) 1)", 1},
 		{"(defconst y (list _))", 1},
+		{"(flet ((_ (y) y)) (_ 1))", 1},
+		{"(defun h () (_ 1))", 1},
 		{"(defun g2 () (car _) (list 1))", 1},
 		{"(defmacro mm () (car _) 1)", 1},
 		{"(defun-traced g3 () (car _) (list 1))", 1},

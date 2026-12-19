@@ -35,6 +35,8 @@ var AnalyzerBlankRead = &Analyzer{
 		"macro may bind that _.",
 	Run: func(pass *Pass) error {
 		macros := userMacroNames(pass)
+		// The walker reports a defmacro's name before any call of it that
+		// follows in the file, as a definition must precede its use.
 		// heads holds the cells of definer formals (definerFormals): the
 		// lint cannot expand (defun-traced f (c _) ...), so the walker sees
 		// those formals as a call form.
@@ -51,7 +53,12 @@ var AnalyzerBlankRead = &Analyzer{
 					macroDepths = macroDepths[:len(macroDepths)-1]
 				}
 				sym := n.Node
-				if n.Event == lisp.WalkForm {
+				if n.Event == lisp.WalkDefine && n.Op == "defmacro" && sym.Type == lisp.LSymbol {
+					macros[sym.Str] = true
+				}
+				// Op is empty for a function or user macro call; the walker
+				// binds a built-in form's formals itself.
+				if n.Event == lisp.WalkForm && n.Op == "" {
 					if formals := definerFormals(sym); formals != nil {
 						if heads == nil {
 							heads = make(map[*lisp.LVal]bool)
@@ -88,18 +95,10 @@ var AnalyzerBlankRead = &Analyzer{
 	},
 }
 
-// userMacroNames returns the names of the user macros this file defines,
-// plus every macro semantic analysis knows of when it ran (--workspace).
+// userMacroNames returns the macros semantic analysis knows of, when it ran
+// (--workspace).  The walk adds the macros the file defines.
 func userMacroNames(pass *Pass) map[string]bool {
 	names := make(map[string]bool)
-	for _, expr := range pass.Exprs {
-		if expr.Type == lisp.LSExpr && len(expr.Cells) > 1 && expr.Cells[1].Type == lisp.LSymbol {
-			switch HeadSymbol(expr) {
-			case "defmacro", "lisp:defmacro":
-				names[expr.Cells[1].Str] = true
-			}
-		}
-	}
 	if sem := pass.Semantics; sem != nil {
 		for _, sym := range sem.Symbols {
 			if sym.Kind == analysis.SymMacro && !sym.External {
@@ -131,25 +130,20 @@ func isBlankRead(name string) bool {
 // cells whose head, after any package prefix, starts with def (or one of the
 // standard library's bindingMacros); empty formals () after a name; else
 // the first list before the last cell whose cells are all symbols.  The
-// built-in def forms are excluded: the walker binds their formals itself, and
-// their bodies (and defconst's value, luthersystems/elps#977) are code.  It also treats a form headed by _ as
-// formals, because calling _ is not a real pattern while an unexpanded
-// macro's formals list can start with _.  The built-in definers bind their
-// formals.
+// caller applies it only to calls (WalkForm with an empty Op): the walker
+// binds a built-in form's formals itself, and their bodies (and defconst's
+// value, luthersystems/elps#977) are code.
 func definerFormals(form *lisp.LVal) *lisp.LVal {
 	if form.Type != lisp.LSExpr || form.IsQuoted() || len(form.Cells) == 0 || form.Cells[0].Type != lisp.LSymbol {
 		return nil
 	}
 	head := form.Cells[0].Str
-	if head == lambdalist.Blank {
-		return form
-	}
 	local := head
 	if i := strings.LastIndexByte(head, ':'); i >= 0 {
 		local = head[i+1:]
 	}
 	definer := strings.HasPrefix(local, "def") || bindingMacros[head]
-	if len(form.Cells) < 4 || !definer || builtinDefiner(head) {
+	if len(form.Cells) < 4 || !definer {
 		return nil
 	}
 	if form.Cells[1].Type == lisp.LSymbol && form.Cells[2].Type == lisp.LSExpr && len(form.Cells[2].Cells) == 0 {
@@ -177,14 +171,4 @@ func formalsLike(v *lisp.LVal) bool {
 		}
 	}
 	return true
-}
-
-// builtinDefiner reports whether head is a def form the language defines,
-// whose formals the code walker already binds.
-func builtinDefiner(head string) bool {
-	switch strings.TrimPrefix(head, "lisp:") {
-	case "defun", "defmacro", "defconst", "deftype":
-		return true
-	}
-	return false
 }
