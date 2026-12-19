@@ -3268,6 +3268,10 @@ var AnalyzerDuplicateBinding = &Analyzer{
 					names = bindingPatternNames(binding.Cells[0])
 				}
 				for _, name := range names {
+					if name.Str == lambdalist.Blank {
+						// _ binds nothing, so a second one rebinds nothing.
+						continue
+					}
 					if seen[name.Str] {
 						pass.ReportNode(name, "duplicate %s binding: %s; the last binding wins, use distinct names or let* for sequential rebinding", head, name.Str)
 					}

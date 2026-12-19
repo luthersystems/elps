@@ -120,7 +120,7 @@ func TestLibraryBuiltinPackageSwitch(t *testing.T) {
 		{"call from the library's own Lisp", `(in-package 'lib) (lisp:defun via () (current)) (lisp:in-package 'user) (lib:via)`, `"lib"`},
 		{"tail position", `(defun f () (lib:current)) (list (f) (qualified-symbol x))`, `'("lib" user:x)`},
 		{"error restores", `(ignore-errors (lib:fail)) (qualified-symbol x)`, `'user:x`},
-		{"error raised in the library package", `(handler-bind ((condition (lambda (c &rest _) (lisp:format-string "{}" (lisp:car _))))) (lib:fail))`, `"failed in lib"`},
+		{"error raised in the library package", `(handler-bind ((condition (lambda (c &rest data) (lisp:format-string "{}" (lisp:car data))))) (lib:fail))`, `"failed in lib"`},
 		{"handler-bind catch restores", `(handler-bind ((condition (lambda (c &rest _) (qualified-symbol x)))) (lib:fail))`, `'user:x`},
 		{"callback runs in its own package", `(lib:call (lambda () (list (qualified-symbol x) (lib:current))))`, `'("lib" (user:x "lib") "lib")`},
 		{"nested library in callback", `(lib:call (lambda () (lib2:call (lambda () (lib:current)))))`, `'("lib" ("lib2" "lib" "lib2") "lib")`},

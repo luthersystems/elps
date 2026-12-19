@@ -345,6 +345,20 @@ creation rather than a list whose `&optional` quietly means nothing. For
 example, `(lambda (x x) x)` and `(lambda (&rest a b) a)` fail immediately,
 without being called.
 
+The blank name `_` is the exception to the duplicate rule. It works like Go's
+blank identifier:
+
+- A lambda list may repeat `_`, as in `(lambda (_ _ id) id)`.
+- `_` binds nothing, in a lambda list, `let`, `let*`, `dotimes` or anywhere
+  else.
+- Reading `_` is an error: `cannot use _ as value`. This applies to a single
+  `_` too, so `(lambda (c &rest _) (car _))` fails when it reads `_`. Give the
+  argument a name, such as `rest`, to read it.
+- `(set! _ v)` discards `v`. A package binding made by `(set '_ v)` cannot be
+  read, also as `pkg:_`.
+
+The `blank-read` lint check reports each read of `_` before the program runs.
+
 Duplicate binding names in `let`, `let*`, `labels`, and `flet` remain legal;
 the last binding wins. Lint warns about duplicates within one `let`,
 `labels`, or `flet` binding list. Sequential rebinding in `let*` is idiomatic
@@ -911,7 +925,7 @@ not match a vector.
 
 Rules:
 
-- A symbol is a name, as before. `_` is a name too. Any other value in the
+- A symbol is a name, as before. `_` binds nothing (see Functions). Any other value in the
   name position is a pattern, so `[x 1]` binds `x` and `[(list x) v]`
   matches `v`.
 - The reader reads `[x T]` and `'(x T)` as the same value, so a binding

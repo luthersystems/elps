@@ -592,6 +592,9 @@ func (env *LEnv) get(k *LVal) *LVal {
 	if k.Str == FalseSymbol {
 		return singletonFalse
 	}
+	if k.Str == lambdalist.Blank {
+		return env.errBlankRead(k)
+	}
 	if colonIdx := strings.IndexByte(k.Str, ':'); colonIdx >= 0 {
 		return env.getQualified(k, colonIdx)
 	}
@@ -608,6 +611,21 @@ func (env *LEnv) get(k *LVal) *LVal {
 	}
 }
 
+// errBlankRead is the error a read of the blank name _ returns.  As with
+// Go's blank identifier, _ is never bound lexically (Put discards it) and
+// reading it is an error.  A lambda list may repeat _, as in
+// (lambda (_ _ id) id), and a program must not depend on which argument it
+// would have held.  The check comes before any lookup, so a package binding
+// of _, made by (set '_ v) or by an embedder, cannot be read either.
+func (env *LEnv) errBlankRead(k *LVal) *LVal {
+	lerr := Errorf("cannot use _ as value: _ binds nothing; give the argument or variable a name to read it")
+	lerr.setPlainLoc(k.loc().Copy())
+	if err := env.ErrorAssociate(lerr); err != nil {
+		return err
+	}
+	return lerr
+}
+
 func (env *LEnv) getQualified(k *LVal, colonIdx int) *LVal {
 	if colonIdx == 0 {
 		// keyword like :foo
@@ -621,6 +639,9 @@ func (env *LEnv) getQualified(k *LVal, colonIdx int) *LVal {
 			return err
 		}
 		return lerr
+	}
+	if name == lambdalist.Blank {
+		return env.errBlankRead(k)
 	}
 	pkg := env.Runtime.Registry.packages[ns]
 	if pkg == nil {
@@ -738,6 +759,12 @@ func (env *LEnv) Put(k, v *LVal) *LVal {
 	if k.Str == TrueSymbol || k.Str == FalseSymbol {
 		return env.Errorf("cannot rebind constant: %v", k.Str)
 	}
+	if k.Str == lambdalist.Blank {
+		// The blank name binds nothing (see errBlankRead): a repeated _
+		// formal, a let binding of _ and a dotimes over _ all discard the
+		// value, as Go's _ does.
+		return Nil()
+	}
 	env.scope.put(k.Str, v, env.scopeHint)
 	return Nil()
 }
@@ -788,6 +815,11 @@ func (env *LEnv) UpdateFromLisp(k, v *LVal) *LVal {
 // colon) are not qualified names and keep the lexical path, which the legacy
 // keyword-formals mode relies on (issue #686).
 func (env *LEnv) update(k, v *LVal, fromLisp bool) *LVal {
+	if k.Str == lambdalist.Blank {
+		// (set! _ v) discards v, as Go's `_ = v` does: _ is never bound
+		// (see errBlankRead), so there is nothing to update.
+		return Nil()
+	}
 	if i := strings.IndexByte(k.Str, ':'); i > 0 {
 		return env.updateQualified(k, v, fromLisp)
 	}
@@ -2125,6 +2157,9 @@ func (env *LEnv) evalSymbol(v *LVal) *LVal {
 	name := v.Str[colonIdx+1:]
 	if strings.IndexByte(name, ':') >= 0 {
 		return env.Errorf("illegal symbol: %q", v.Str)
+	}
+	if name == lambdalist.Blank {
+		return env.errBlankRead(v)
 	}
 	pkg := env.Runtime.Registry.packages[ns]
 	if pkg == nil {
