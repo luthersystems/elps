@@ -99,8 +99,7 @@ func isBlankRead(name string) bool {
 // standard library's bindingMacros); empty formals () after a name; else
 // the first list before the last cell whose cells are all symbols.  The
 // caller applies it only to calls (WalkForm with an empty Op): the walker
-// binds a built-in form's formals itself, and their bodies (and defconst's
-// value, luthersystems/elps#977) are code.
+// binds a built-in special form's formals itself.
 func definerFormals(form *lisp.LVal) *lisp.LVal {
 	if form.Type != lisp.LSExpr || form.IsQuoted() || len(form.Cells) == 0 || form.Cells[0].Type != lisp.LSymbol {
 		return nil
@@ -110,7 +109,9 @@ func definerFormals(form *lisp.LVal) *lisp.LVal {
 	if i := strings.LastIndexByte(head, ':'); i >= 0 {
 		local = head[i+1:]
 	}
-	definer := strings.HasPrefix(local, "def") || bindingMacros[head]
+	// defconst is a built-in macro, so it reaches here as a call, and its
+	// value is code (luthersystems/elps#977), as analysis also rules.
+	definer := (strings.HasPrefix(local, "def") && local != "defconst") || bindingMacros[head]
 	if len(form.Cells) < 4 || !definer {
 		return nil
 	}
