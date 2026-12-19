@@ -88,13 +88,13 @@ func isBlankRead(name string) bool {
 // an unexpanded definer macro, or nil.  It applies the def-prefix rule of
 // semantic analysis (heuristicDefLikeFormalsIndex in analysis/analyzer.go),
 // so the two agree on what a definer's formals are: a form of at least four
-// cells whose head starts with def, other than defconst, whose value is code
-// (luthersystems/elps#977); its formals are the first list before the last
-// cell whose cells are all symbols.  It also treats a form headed by _ as
+// cells whose head starts with def; empty formals () after a name; else
+// the first list before the last cell whose cells are all symbols.  The
+// built-in def forms are excluded: the walker binds their formals itself, and
+// their bodies (and defconst's value, luthersystems/elps#977) are code.  It also treats a form headed by _ as
 // formals, because calling _ is not a real pattern while an unexpanded
 // macro's formals list can start with _.  The built-in definers bind their
-// formals, so the walker reports no read in them and marking them changes
-// nothing.
+// formals.
 func definerFormals(form *lisp.LVal) *lisp.LVal {
 	if form.Type != lisp.LSExpr || form.IsQuoted() || len(form.Cells) == 0 || form.Cells[0].Type != lisp.LSymbol {
 		return nil
@@ -103,7 +103,12 @@ func definerFormals(form *lisp.LVal) *lisp.LVal {
 	if head == lambdalist.Blank {
 		return form
 	}
-	if len(form.Cells) < 4 || !strings.HasPrefix(head, "def") || head == "defconst" {
+	if len(form.Cells) < 4 || !strings.HasPrefix(head, "def") || builtinDefiner(head) {
+		return nil
+	}
+	if form.Cells[1].Type == lisp.LSymbol && form.Cells[2].Type == lisp.LSExpr && len(form.Cells[2].Cells) == 0 {
+		// (defun-traced f () body...): empty formals, as analysis reads
+		// them, so no body form is taken for formals.
 		return nil
 	}
 	for _, cell := range form.Cells[1 : len(form.Cells)-1] {
@@ -126,4 +131,14 @@ func formalsLike(v *lisp.LVal) bool {
 		}
 	}
 	return true
+}
+
+// builtinDefiner reports whether head is a def form the language defines,
+// whose formals the code walker already binds.
+func builtinDefiner(head string) bool {
+	switch strings.TrimPrefix(head, "lisp:") {
+	case "defun", "defmacro", "defconst", "deftype":
+		return true
+	}
+	return false
 }

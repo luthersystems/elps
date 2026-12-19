@@ -1098,8 +1098,9 @@ that line with `; nolint:blank-read`.
 
 A form whose head starts with `def` may be an unexpanded definer macro such
 as `defun-traced`. The check skips the list that semantic analysis reads as
-its formals: in a form of four or more cells, the first list of symbols
-before the last cell. `defconst` is excluded. So a read inside a call such
+its formals: in a form of four or more cells, `()` after a name, or else the
+first list of symbols before the last cell. The built-in `defun`,
+`defmacro`, `defconst` and `deftype` are excluded. So a read inside a call such
 as `(default-to 1 (car _) x)` is not reported; the runtime still refuses it.
 
 ```lisp
