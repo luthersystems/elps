@@ -21,8 +21,12 @@ func TestBlankRead_Positive(t *testing.T) {
 		{"(flet ((g (_) _)) (g 1))", 1},
 		{"(defun-traced handler (_ e) (list _ e))", 1},
 		{"(defun-traced handler (c _) (car _))", 1},
-		// Only a def form's first list is formals.
+		// Only a def form's formals are skipped.
 		{"(with-foo (c _) 1)", 1},
+		{"(defconst y (list _))", 1},
+		{"(defun f (x) (default-to (car _) x))", 1},
+		{"(defun g (x) (define-route x (list _)))", 1},
+
 		{"user:_", 1},
 	} {
 		t.Run(tc.src, func(t *testing.T) {
@@ -54,7 +58,6 @@ func TestBlankRead_Negative(t *testing.T) {
 		"(defun-traced handler (_ _ e) e)",
 		"(defun-traced handler (c _) c)",
 		"(defun-traced on-error (c &rest _) c)",
-		"(mylib:defhandler h (c _) c)",
 	} {
 		t.Run(src, func(t *testing.T) {
 			assertNoDiags(t, lintCheck(t, AnalyzerBlankRead, src))

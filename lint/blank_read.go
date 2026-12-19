@@ -27,9 +27,9 @@ var AnalyzerBlankRead = &Analyzer{
 		"(lambda (_ _ id) id), and reading it is an error at run time. Give the argument " +
 		"or variable a name to read it. The check does not expand macros: the arguments " +
 		"of a user macro call are checked as code, so a macro that treats _ as data can " +
-		"be reported; suppress that line with ; nolint:blank-read. The first list in a " +
-		"form whose head starts with def, such as (defun-traced f (c _) ...), is read as " +
-		"formals, as semantic analysis reads it, and is not reported.",
+		"be reported; suppress that line with ; nolint:blank-read. In a form whose head " +
+		"starts with def, such as (defun-traced f (c _) ...), the list semantic analysis " +
+		"reads as formals is not reported.",
 	Run: func(pass *Pass) error {
 		// Visit rather than Reference: Reference also receives set!
 		// targets, and (set! _ v) is legal; it discards v, as _ = v does.
@@ -85,31 +85,45 @@ func isBlankRead(name string) bool {
 }
 
 // definerFormals returns the list that holds formals in a form that may be
-// an unexpanded definer macro, or nil.  It follows the def prefix rule that
-// semantic analysis uses (analysis/analyzer.go): in a form whose head, after
-// any package prefix, starts with def, the first list after the head is the
-// formals.  It also treats a form headed by _ as formals, because calling _
-// is not a real pattern while an unexpanded macro's formals list can start
-// with _.  The built-in definers bind their formals, so the walker reports no
-// read in them and marking them changes nothing.
+// an unexpanded definer macro, or nil.  It applies the def-prefix rule of
+// semantic analysis (heuristicDefLikeFormalsIndex in analysis/analyzer.go),
+// so the two agree on what a definer's formals are: a form of at least four
+// cells whose head starts with def, other than defconst, whose value is code
+// (luthersystems/elps#977); its formals are the first list before the last
+// cell whose cells are all symbols.  It also treats a form headed by _ as
+// formals, because calling _ is not a real pattern while an unexpanded
+// macro's formals list can start with _.  The built-in definers bind their
+// formals, so the walker reports no read in them and marking them changes
+// nothing.
 func definerFormals(form *lisp.LVal) *lisp.LVal {
-	if form.Type != lisp.LSExpr || len(form.Cells) == 0 || form.Cells[0].Type != lisp.LSymbol {
+	if form.Type != lisp.LSExpr || form.IsQuoted() || len(form.Cells) == 0 || form.Cells[0].Type != lisp.LSymbol {
 		return nil
 	}
 	head := form.Cells[0].Str
 	if head == lambdalist.Blank {
 		return form
 	}
-	if i := strings.LastIndexByte(head, ':'); i >= 0 {
-		head = head[i+1:]
-	}
-	if !strings.HasPrefix(head, "def") {
+	if len(form.Cells) < 4 || !strings.HasPrefix(head, "def") || head == "defconst" {
 		return nil
 	}
-	for _, cell := range form.Cells[1:] {
-		if cell.Type == lisp.LSExpr && !cell.IsQuoted() {
+	for _, cell := range form.Cells[1 : len(form.Cells)-1] {
+		if formalsLike(cell) {
 			return cell
 		}
 	}
 	return nil
+}
+
+// formalsLike reports whether v is a non-empty, unquoted list of symbols,
+// as analysis's isFormalsLike does.
+func formalsLike(v *lisp.LVal) bool {
+	if v.Type != lisp.LSExpr || v.IsQuoted() || len(v.Cells) == 0 {
+		return false
+	}
+	for _, cell := range v.Cells {
+		if cell.Type != lisp.LSymbol {
+			return false
+		}
+	}
+	return true
 }

@@ -1096,6 +1096,12 @@ The check does not expand macros. It checks the arguments of a user macro
 call as code, so a macro that uses `_` as data can be reported. Suppress
 that line with `; nolint:blank-read`.
 
+A form whose head starts with `def` may be an unexpanded definer macro such
+as `defun-traced`. The check skips the list that semantic analysis reads as
+its formals: in a form of four or more cells, the first list of symbols
+before the last cell. `defconst` is excluded. So a read inside a call such
+as `(default-to 1 (car _) x)` is not reported; the runtime still refuses it.
+
 ```lisp
 ;; ERROR: reads _
 (handler-bind ((condition (lambda (c &rest _) (car _)))) (f))
