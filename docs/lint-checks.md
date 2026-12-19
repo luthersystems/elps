@@ -1083,6 +1083,39 @@ never flagged.
 (defun foo (x) (print x) (+ x 1))
 ```
 
+### `blank-read`
+
+**Warns about a read of the blank name `_`.**
+
+`_` works like Go's blank identifier. A lambda list may repeat it, it binds
+nothing, and reading it is an error at run time (`cannot use _ as value`).
+This check finds reads before the program runs. Use it to migrate code
+written when a single `_` was an ordinary name.
+
+The check is a warning because it does not expand user macros. A macro call
+can bind `_` as a parameter, as `(route "p" (req _) ...)` can, and the check
+cannot tell that from a read. Suppress such a line with
+`; nolint:blank-read`.
+
+In a form of four or more cells whose head starts with `def` (after any
+package prefix), the check skips the list that semantic analysis reads as
+formals: `()` after a name, or else the first list of symbols before the
+last cell. So `(defun-traced f (c _) ...)` is not reported, and a read
+inside a call such as `(default-to 1 (car _) x)` is missed. The runtime
+still refuses it.
+
+```lisp
+;; WARNING: reads _
+(handler-bind ((condition (lambda (c &rest _) (car _)))) (f))
+
+;; OK: name the argument to read it
+(handler-bind ((condition (lambda (c &rest data) (car data)))) (f))
+
+;; OK: _ ignores arguments, and may repeat
+(defun pick-id (_ _ id) id)
+(set! _ (side-effect))   ; discards the value
+```
+
 ### `undefined-symbol`
 
 **Reports symbols that cannot be resolved in any enclosing scope.**

@@ -45,6 +45,8 @@ var langSpecialOps = []*langBuiltin{
 		`Returns an anonymous function. Formals is a list of parameter
 		names that may include &optional, &rest, and &key markers.
 		Malformed lists and duplicate parameter names are errors at creation.
+		The blank name _ may repeat; it binds nothing and reading it is an
+		error, as with Go's blank identifier.
 		Each marker may occur once; &rest must have exactly one final name.
 		Duplicate keyword arguments use the rightmost value, unlike Common Lisp.
 		Parameter names must be symbols; naming true, false, or a keyword

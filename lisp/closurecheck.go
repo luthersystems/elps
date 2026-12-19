@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/luthersystems/elps/internal/lambdalist"
 )
 
 // ClosureIssueKind classifies a ClosureIssue.
@@ -230,6 +232,16 @@ func (c *closureCheck) visit(n *WalkNode) bool {
 			c.threads = append(c.threads, walkedForm{depth: n.Depth})
 		}
 	case WalkRef:
+		if blankName(n.Node.Str) {
+			// _ binds nothing, so the evaluator refuses every read of it,
+			// whatever binds or defines _ around it (see errBlankRead).
+			verb := "reads"
+			if n.Head && c.call != nil {
+				verb, c.call = "calls", nil
+			}
+			c.find(ClosureIssue{Kind: ClosureUnbound, Name: n.Node.Str, Message: verb + " " + n.Node.Str + ", and _ binds nothing"})
+			return true
+		}
 		if n.Bound || c.local(n.Node.Str) {
 			return true
 		}
@@ -257,7 +269,8 @@ func (c *closureCheck) visit(n *WalkNode) bool {
 			}
 		}
 	case WalkSet:
-		if !n.Bound && !c.local(n.Node.Str) && c.global(n.Node.Str) == nil {
+		// (set! _ v) discards v (see LEnv.update), so _ needs no binding.
+		if n.Node.Str != lambdalist.Blank && !n.Bound && !c.local(n.Node.Str) && c.global(n.Node.Str) == nil {
 			c.find(ClosureIssue{Kind: ClosureUnbound, Name: n.Node.Str, Message: "sets " + n.Node.Str + ", which is not defined"})
 		}
 	case WalkBind, WalkDefine, WalkLiteral, WalkData, WalkEnter, WalkLeave, walkEnd, walkFormalsOccurrence:
@@ -340,4 +353,14 @@ func formalsArity(fn *LVal) (arityRule, bool) {
 		}
 	}
 	return r, true
+}
+
+// blankName reports whether reading the symbol name reads _, unqualified or
+// as pkg:_; the evaluator refuses both (errBlankRead).  :_ is a keyword.
+func blankName(name string) bool {
+	if name == lambdalist.Blank {
+		return true
+	}
+	ns, local, ok := strings.Cut(name, ":")
+	return ok && ns != "" && local == lambdalist.Blank
 }

@@ -8,6 +8,13 @@ import (
 	"strings"
 )
 
+// Blank is the blank formal name.  As with Go's blank identifier, a lambda
+// list may repeat it, as in (lambda (_ _ id) id), and the evaluator refuses
+// to read it, so no body can depend on which argument it would have held.
+// Phyla written before the duplicate check existed take ignored arguments
+// this way; the check is for real names, which a repeat would shadow.
+const Blank = "_"
+
 // InvalidName reports why s cannot NAME a formal argument, or "" when it can.
 // A keyword and the constants true and false are refused by LEnv.Put at bind
 // time, so a function declaring one could never be called; saying so where the
@@ -107,7 +114,9 @@ func validateNames(n int, name func(int) string, legacyKeywords bool) (int, stri
 	}
 	for i := range n {
 		s := name(i)
-		if strings.HasPrefix(s, "&") {
+		if strings.HasPrefix(s, "&") || s == Blank {
+			// The blank name binds nothing (see Blank), so two of them
+			// cannot collide.
 			continue
 		}
 		duplicate := false

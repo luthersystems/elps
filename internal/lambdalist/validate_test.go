@@ -101,3 +101,35 @@ func TestValidateLegacyKeywords(t *testing.T) {
 		}
 	}
 }
+
+// The blank name may repeat anywhere a name may stand, in short lists (the
+// quadratic scan) and long ones (the map), because it binds nothing.  Any
+// other repeated name is still refused, including next to blanks.
+func TestValidateAllowsRepeatedBlank(t *testing.T) {
+	long := make([]string, 0, 20)
+	for range 19 {
+		long = append(long, Blank)
+	}
+	long = append(long, "id")
+	for _, names := range [][]string{
+		{"_", "_"},
+		{"_", "_", "id"},
+		{"_", "a", "_", "&optional", "_", "&rest", "_"},
+		{"_", "&key", "_", "a"},
+		long,
+	} {
+		if i, message := validate(names...); message != "" {
+			t.Errorf("Validate(%v) rejected at %d: %s", names, i, message)
+		}
+	}
+	longDup := append(append([]string{}, long...), "id")
+	for _, names := range [][]string{
+		{"_", "a", "_", "a"},
+		{"a", "_", "&optional", "a"},
+		longDup,
+	} {
+		if _, message := validate(names...); !strings.Contains(message, "duplicate formal argument name") {
+			t.Errorf("Validate(%v) message = %q, want a duplicate refusal", names, message)
+		}
+	}
+}

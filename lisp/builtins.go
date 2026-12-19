@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/luthersystems/elps/internal/detmath"
+	"github.com/luthersystems/elps/internal/lambdalist"
 )
 
 // LBuiltin is a function that executes a lisp function.
@@ -935,6 +936,11 @@ func builtinSet(env *LEnv, v *LVal) *LVal {
 		if pkg != nil {
 			pkg.setSymbolDoc(name, JoinDocStrings(parts))
 		}
+	}
+	if _, name, _ := strings.Cut(v.Cells[0].Str, ":"); v.Cells[0].Str == lambdalist.Blank || (name == lambdalist.Blank && !isKeyword(v.Cells[0].Str)) {
+		// _ cannot be read back (LEnv.GetGlobal refuses it), so set
+		// returns the value it was given, as it does for any other name.
+		return v.Cells[1]
 	}
 	return env.GetGlobal(v.Cells[0])
 }

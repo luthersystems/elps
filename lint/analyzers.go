@@ -1922,7 +1922,22 @@ var AnalyzerUndefinedSymbol = &Analyzer{
 		if pass.Semantics == nil {
 			return nil
 		}
+		// The set! targets come from a second walk of the file, so build
+		// them only when an unresolved _ needs them.  Doing it up front
+		// made this analyzer more than twice as slow on every file,
+		// though almost no file has an unresolved _.
+		var blankSets map[[2]int]bool
+		blankSetsDone := false
 		for _, u := range pass.Semantics.Unresolved {
+			if u.Name == lambdalist.Blank && u.Source != nil && !blankSetsDone {
+				blankSets = blankSetTargets(pass.Exprs)
+				blankSetsDone = true
+			}
+			if u.Name == lambdalist.Blank && u.Source != nil && blankSets[[2]int{u.Source.Line, u.Source.Col}] {
+				// (set! _ v) is legal: it discards v, and _ needs no
+				// binding.  A read of _ stays an error here.
+				continue
+			}
 			sev := SeverityError
 			notes := []string{fmt.Sprintf("'%s' is not defined in any enclosing scope; did you mean a different name?", u.Name)}
 			if u.InsideMacroCall {
@@ -1939,6 +1954,29 @@ var AnalyzerUndefinedSymbol = &Analyzer{
 		}
 		return nil
 	},
+}
+
+// blankSetTargets returns the source positions of the _ that set! forms in
+// exprs assign.  Semantic analysis records such a target as an unresolved
+// reference, and it parses the file itself, so undefined-symbol matches the
+// two by position.
+func blankSetTargets(exprs []*lisp.LVal) map[[2]int]bool {
+	var sets map[[2]int]bool
+	w := codewalk.Walker{Visit: func(n *codewalk.Node) bool {
+		if n.Event == lisp.WalkSet && n.Node.Str == lambdalist.Blank {
+			if loc := astutil.SourceLoc(n.Node); loc != nil {
+				if sets == nil {
+					sets = make(map[[2]int]bool)
+				}
+				sets[[2]int{loc.Line, loc.Col}] = true
+			}
+		}
+		return true
+	}}
+	for _, expr := range exprs {
+		w.Walk(expr)
+	}
+	return sets
 }
 
 // AnalyzerDuplicateDefinition warns when the same symbol is defined more than
@@ -3268,6 +3306,10 @@ var AnalyzerDuplicateBinding = &Analyzer{
 					names = bindingPatternNames(binding.Cells[0])
 				}
 				for _, name := range names {
+					if name.Str == lambdalist.Blank {
+						// _ binds nothing, so a second one rebinds nothing.
+						continue
+					}
 					if seen[name.Str] {
 						pass.ReportNode(name, "duplicate %s binding: %s; the last binding wins, use distinct names or let* for sequential rebinding", head, name.Str)
 					}

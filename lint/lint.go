@@ -975,6 +975,7 @@ func DefaultAnalyzers() []*Analyzer {
 		AnalyzerDefunStructure,
 		AnalyzerLambdaList,
 		AnalyzerDuplicateBinding,
+		AnalyzerBlankRead,
 		AnalyzerDuplicateKeyword,
 		AnalyzerCondStructure,
 		AnalyzerBuiltinArity,
