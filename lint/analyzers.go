@@ -1922,8 +1922,17 @@ var AnalyzerUndefinedSymbol = &Analyzer{
 		if pass.Semantics == nil {
 			return nil
 		}
-		blankSets := blankSetTargets(pass.Exprs)
+		// The set! targets come from a second walk of the file, so build
+		// them only when an unresolved _ needs them.  Doing it up front
+		// made this analyzer more than twice as slow on every file,
+		// though almost no file has an unresolved _.
+		var blankSets map[[2]int]bool
+		blankSetsDone := false
 		for _, u := range pass.Semantics.Unresolved {
+			if u.Name == lambdalist.Blank && u.Source != nil && !blankSetsDone {
+				blankSets = blankSetTargets(pass.Exprs)
+				blankSetsDone = true
+			}
 			if u.Name == lambdalist.Blank && u.Source != nil && blankSets[[2]int{u.Source.Line, u.Source.Col}] {
 				// (set! _ v) is legal: it discards v, and _ needs no
 				// binding.  A read of _ stays an error here.
