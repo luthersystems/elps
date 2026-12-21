@@ -28,7 +28,8 @@ name: Release (tag)
 # line per commit on main's first-parent history since the previous tag,
 # with no cap. It replaced elps's own copy of that list, which stopped at 200
 # changes. The shared workflow reads its notes script from
-# luthersystems/.github at v1 when the step runs. The "Breaking changes" section stays here, in
+# luthersystems/.github at v1 when the step runs, not from the SHA pinned
+# below. The "Breaking changes" section stays here, in
 # scripts/release-notes-extra.sh, because only elps has
 # scripts/api-breaks.txt. It lists every API break override added since the
 # previous tag.
@@ -55,7 +56,7 @@ jobs:
       actions: read # read the CI Tests runs for the release commit
       contents: read # verify the release; the release App's token creates it
       id-token: write # the OIDC token the release broker checks
-    uses: luthersystems/.github/.github/workflows/release-tag.yml@v1
+    uses: luthersystems/.github/.github/workflows/release-tag.yml@ad55474f338db0ecd2b4dbd4df76b6f703551c04 # v1.13.0
     with:
       version: ${{ inputs.version }}
       dry_run: ${{ inputs.dry_run }}
