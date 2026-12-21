@@ -56,7 +56,7 @@ jobs:
       actions: read # read the CI Tests runs for the release commit
       contents: read # verify the release; the release App's token creates it
       id-token: write # the OIDC token the release broker checks
-    uses: luthersystems/.github/.github/workflows/release-tag.yml@ad55474f338db0ecd2b4dbd4df76b6f703551c04 # v1.13.0
+    uses: luthersystems/.github/.github/workflows/release-tag.yml@b4e3d8ac02d5cb8d253580272805a653457e16a2 # v1.14.0
     with:
       version: ${{ inputs.version }}
       dry_run: ${{ inputs.dry_run }}
