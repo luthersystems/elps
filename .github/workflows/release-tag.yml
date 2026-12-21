@@ -11,12 +11,15 @@ name: Release (tag)
 # commit has no release yet, and the version is vMAJOR.MINOR.PATCH without
 # leading zeros and newer than the latest tag of its major.
 #
-# release_token: claude-app, because the tag must start vscode-publish.yml
-# (the platform elps binaries and the VS Code Marketplace extension). GitHub
-# starts no workflow for a tag the default GITHUB_TOKEN creates, so the
-# official Claude App creates the release. Claude runs only the one command
-# the shared workflow builds and checks. vscode-publish.yml also refuses a tag
-# whose commit is not on main.
+# release_token: app, because the tag must start vscode-publish.yml (the
+# platform elps binaries and the VS Code Marketplace extension). GitHub starts
+# no workflow for a tag the default GITHUB_TOKEN creates, so the
+# luther-release-tag App creates the release. Its key lives only in KMS: the
+# shared workflow sends this run's OIDC token to a broker
+# (common-infrastructure github-org-admin/release_tag_app.tf), which checks
+# the run is the shared workflow on main and returns a one-hour token for this
+# repository only. No stored key or secret is involved. vscode-publish.yml
+# also refuses a tag whose commit is not on main.
 #
 # NOTE: cutting a tag here PUBLISHES the VS Code extension to the
 # Marketplace. Treat a release as externally visible at once.
@@ -51,16 +54,16 @@ jobs:
     # caller grants exactly what the shared workflow uses.
     permissions:
       actions: read # read the CI Tests runs for the release commit
-      contents: read # verify the release; the Claude App token creates it
-      id-token: write # Bedrock role and the Claude App token
-    uses: luthersystems/.github/.github/workflows/release-tag.yml@58119c277d6b58ecca7f7436429fabd29541b968 # v1.10.1
+      contents: read # verify the release; the release App's token creates it
+      id-token: write # the OIDC token the release broker checks
+    uses: luthersystems/.github/.github/workflows/release-tag.yml@ad55474f338db0ecd2b4dbd4df76b6f703551c04 # v1.13.0
     with:
       version: ${{ inputs.version }}
       dry_run: ${{ inputs.dry_run }}
       ci_workflow: elps.yml
       # A push run of CI Tests takes about 16 minutes.
       ci_wait_minutes: 30
-      release_token: claude-app
+      release_token: app
       notes: changes
       notes_extra_command: bash scripts/release-notes-extra.sh
       # ARM, as elps.yml's jobs run. The job builds nothing; the hosted ARM

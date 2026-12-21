@@ -3,7 +3,7 @@
 Cuts a tagged release by dispatching the repository's release pipeline,
 `.github/workflows/release-tag.yml`. The pipeline validates the version,
 generates release notes from the commits since the last stable tag, and
-creates the tag + GitHub Release with the official Claude App token; the
+creates the tag + GitHub Release with the luther-release-tag App's token (minted from KMS, no stored key); the
 tag-push event then triggers `vscode-publish.yml` (platform elps binaries +
 VS Code Marketplace extension).
 
