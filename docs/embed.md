@@ -660,6 +660,13 @@ its class, so a host test can find the ones left unclassified. The class is
 a promise about the Go code, and elps cannot check it: a builtin classed
 `Reads` that writes to the ledger breaks the guarantee.
 
+A host builtin that returns a macro expansion to Lisp (`LEnv.MacroCall`,
+`LEnv.MacroExpandAll`, `LEnv.MacroExpandAllLowered`) must be `EffectWrites` or
+stay unclassified, so that stable code cannot call it: the expansion can hold
+names from the runtime's symbol counter, so two calls give different answers.
+One that evaluates the expansion and returns only the result needs no such
+class.
+
 `WithEffect` wraps the definition, as `DropsArgList` and `FreeKeywords` do,
 and composes with both in any order. The outermost class wins.
 

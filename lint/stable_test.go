@@ -88,16 +88,16 @@ func TestStableMutableGlobal_Nolint(t *testing.T) {
 // not calls of the builtin.  The check used to walk raw s-expressions and
 // reported all three as errors, which failed lint on correct code.
 func TestStableMutation_LocalNames(t *testing.T) {
-	diags := lintCheck(t, AnalyzerStableMutation, `(set 'f (stable (lambda (doc) (let* ((trace (get doc "trace")) (x 1)) (+ trace x)))))
+	diags := lintCheck(t, AnalyzerStableMutation, `(set 'f (stable (lambda (doc) (let* ((load-string (get doc "trace")) (x 1)) (+ load-string x)))))
 (set 'g (stable (lambda (doc) (let ((h (lambda (set x) (set x)))) (h doc 1)))))
-(set 'h (stable (lambda (doc) (flet ((trace (x) x)) (trace doc)))))
+(set 'h (stable (lambda (doc) (flet ((load-string (x) x)) (load-string doc)))))
 (set 'i (stable (lambda (stable-sort) (stable-sort 1))))`)
 	assertNoDiags(t, diags)
 	// The builtin is still reported where it is not shadowed, including
 	// after the scope that shadowed it ends.
-	diags = lintCheck(t, AnalyzerStableMutation, `(set 'f (stable (lambda (doc) (flet ((trace (x) x)) (trace doc)) (trace doc))))`)
+	diags = lintCheck(t, AnalyzerStableMutation, `(set 'f (stable (lambda (doc) (flet ((load-string (x) x)) (load-string doc)) (load-string doc))))`)
 	assert.Len(t, diags, 1)
-	assertHasDiag(t, diags, "trace writes")
+	assertHasDiag(t, diags, "load-string writes")
 }
 
 // Quoted data and a nested lambda's parameter of the same name are not
@@ -120,10 +120,10 @@ func TestStableMutableGlobal_QuotedAndShadowed(t *testing.T) {
 // A let initializer and a flet function's body run in the scope around the
 // let or flet, so its own names do not shadow a call or read there.
 func TestStableOuterScopes(t *testing.T) {
-	diags := lintCheck(t, AnalyzerStableMutation, `(set 'f (stable (lambda (doc) (flet ((trace (x) (trace x))) (trace doc)))))`)
+	diags := lintCheck(t, AnalyzerStableMutation, `(set 'f (stable (lambda (doc) (flet ((load-string (x) (load-string x))) (load-string doc)))))`)
 	assert.Len(t, diags, 1)
-	assertHasDiag(t, diags, "trace writes")
-	diags = lintCheck(t, AnalyzerStableMutation, `(set 'f (stable (lambda (doc) (let ((trace 1) (y (trace doc))) y))))`)
+	assertHasDiag(t, diags, "load-string writes")
+	diags = lintCheck(t, AnalyzerStableMutation, `(set 'f (stable (lambda (doc) (let ((load-string 1) (y (load-string doc))) y))))`)
 	assert.Len(t, diags, 1)
 	diags = lintCheck(t, AnalyzerStableMutableGlobal, `(set 'rate 2)
 (set! rate 3)
@@ -163,13 +163,30 @@ func TestStableEnclosingScope(t *testing.T) {
 (set! rate 3)
 (defun mk (rate) (stable (lambda (x) (* x rate))))`)
 	assertNoDiags(t, diags)
-	diags = lintCheck(t, AnalyzerStableMutation, `(defun mk () (let ((trace (lambda (x) x))) (stable (lambda (d) (trace d)))))
-(defun mk2 () (flet ((trace (x) x)) (stable (lambda (d) (trace d)))))
+	diags = lintCheck(t, AnalyzerStableMutation, `(defun mk () (let ((load-string (lambda (x) x))) (stable (lambda (d) (load-string d)))))
+(defun mk2 () (flet ((load-string (x) x)) (stable (lambda (d) (load-string d)))))
 (defun f (x) (set! x 1) x)
 (defun outer (f) (stable f))`)
 	assertNoDiags(t, diags)
 	// A defun named by the stable form does not see the form's locals.
-	diags = lintCheck(t, AnalyzerStableMutation, `(defun g (d) (trace d))
-(defun mk () (flet ((trace (x) x)) (stable g)))`)
+	diags = lintCheck(t, AnalyzerStableMutation, `(defun g (d) (load-string d))
+(defun mk () (flet ((load-string (x) x)) (stable g)))`)
 	assert.Len(t, diags, 1)
+}
+
+// Every nested lambda is checked, including a let-bound one the function
+// calls and a handler.  A closure the function only returns is reported
+// too, since the source cannot tell it apart, and takes a nolint comment.
+func TestStableNestedLambdas(t *testing.T) {
+	for _, src := range []string{
+		`(set 'f (stable (lambda (xs) (map 'list (lambda (m) (assoc! m "k" 1)) xs))))`,
+		`(set 'f (stable (lambda (xs) (let ((g (lambda (m) (assoc! m "k" 1)))) (map 'list g xs)))))`,
+		`(set 'h (stable (lambda (m) (handler-bind ((error (lambda (c &rest _) (assoc! m "err" 1)))) (get m "x")))))`,
+		`(set 'mk (stable (lambda (k) (lambda (m) (assoc! m k 1)))))`,
+	} {
+		diags := lintCheck(t, AnalyzerStableMutation, src)
+		assert.Len(t, diags, 1, src)
+	}
+	diags := lintCheck(t, AnalyzerStableMutation, `(set 'mk (stable (lambda (k) (lambda (m) (assoc! m k 1))))) ; nolint:stable-mutation`)
+	assertNoDiags(t, diags)
 }

@@ -535,7 +535,11 @@ marked function is found as `comparator-mutation` finds a comparator: an inline
 function evaluates counts: a binding list, a formal, quoted data, or a call of
 a local function that shares a builtin's name, as `(flet ((trace (x) x))
 (trace doc))`, is not reported, and a call of a local named `stable` marks
-nothing. Builtins of
+nothing. Every nested `lambda` is checked, because the source cannot tell
+which ones run inside the call: `map`'s callback does, and so may a lambda
+bound with `let`. A stable function that only builds and returns a closure,
+which mutates when a caller runs it later, is reported too. Add
+`; nolint:stable-mutation` on that line. Builtins of
 other packages are not known here: a host classifies its own, and its linter
 can check them.
 

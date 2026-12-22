@@ -1002,8 +1002,18 @@ func builtinSet(env *LEnv, v *LVal) *LVal {
 // (quote <gensym>), makes the same leak; the lint checks do not catch it,
 // and docs/lang.md names it.
 func builtinGensym(env *LEnv, args *LVal) *LVal {
+	return env.expansionGenSym("lisp:gensym")
+}
+
+// expansionGenSym returns the next name from the symbol counter for a
+// macro's temporary, or, inside a stable call, an impure-call naming what
+// unless the rule of builtinGensym allows it.  The core macro trace uses it
+// too, so it follows the same rule as a user macro that calls gensym: it
+// used to be refused outright, which made (trace x), a log, fail in stable
+// code that may log.
+func (env *LEnv) expansionGenSym(what string) *LVal {
 	if r := env.Runtime; r.InStable() && (r.stableExpanding == 0 || r.stableDataExpand != 0) {
-		return env.ImpureCall("lisp:gensym")
+		return env.ImpureCall(what)
 	}
 	return env.GenSym()
 }

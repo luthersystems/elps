@@ -625,9 +625,11 @@ var langEffects = map[string]Effect{
 	// gensym checks itself: it may run while a macro inside the stable
 	// call expands, and nowhere else in one (builtinGensym).
 	"gensym": EffectChecked,
-	// These two expand with a fresh name from the runtime's symbol counter,
-	// the counter gensym advances.  A host that reused a stable answer
-	// instead of calling again would leave the counter, and every later
-	// generated name, different from a run without reuse.
-	"curry-function": EffectWrites, "trace": EffectWrites,
+	// Both expand with a fresh name from the runtime's symbol counter.
+	// trace's names a let variable that is gone when its code returns, so
+	// it follows the rule of a user macro that calls gensym and checks
+	// itself (LEnv.expansionGenSym).  curry-function's is the parameter of
+	// the closure it returns: a stable function that returned the closure
+	// would give an answer that depends on the counter, so it is refused.
+	"curry-function": EffectWrites, "trace": EffectChecked,
 }

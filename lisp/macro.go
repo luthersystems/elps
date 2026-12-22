@@ -1370,7 +1370,10 @@ func macroTrace(env *LEnv, args *LVal) *LVal {
 	if expr.IsError() {
 		return expr
 	}
-	sym := env.GenSym()
+	sym := env.expansionGenSym("lisp:trace")
+	if sym.IsError() {
+		return sym
+	}
 	if msg.IsNil() {
 		msg = String("TRACE")
 	}

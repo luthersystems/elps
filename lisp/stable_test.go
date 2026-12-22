@@ -124,7 +124,7 @@ func TestCallStableRefusesEffects(t *testing.T) {
 		{"through map", `(map 'list (lambda (x) (host-write)) '(1))`},
 		{"gensym", `(gensym)`},
 		{"curry-function", `(curry-function + 1)`},
-		{"trace", `(trace 1)`},
+		{"macroexpand of trace", `(macroexpand '(trace 1))`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

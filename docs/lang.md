@@ -610,7 +610,7 @@ These raise `impure-call`, and the builtin does not run:
 |---------|----------|
 | Mutating any value or binding | `assoc!`, `append!`, `set!`, `stable-sort`, `elpspath:?set!` |
 | Changing global or host state | `set`, `defun`, `json:use-string-numbers`, a ledger write |
-| Taking a name from the runtime's symbol counter | `gensym` (except while a macro expands), `curry-function`, `trace`, the `s:` validator constructors such as `s:gt` |
+| Taking a name from the runtime's symbol counter | `gensym` (except while a macro expands, as `trace` does), `curry-function`, the `s:` validator constructors such as `s:gt` |
 | A host builtin the host has not classified | |
 
 A macro used inside a stable function may call `gensym` while it expands,
@@ -625,8 +625,15 @@ The exception is an expansion the program returns as data. `macroexpand`,
 `macroexpand-1` and `macroexpand-all` inside a stable call refuse a macro's
 `gensym` with `impure-call`, because the generated names would be part of
 the answer. A macro that quotes a generated name into its expansion, as
-`(quote <gensym>)`, makes the same kind of answer, and nothing refuses it:
-do not return such a name from a stable function.
+`(quote <gensym>)`, or uses one as the parameter of a `lambda` the function
+returns, makes the same kind of answer, and nothing refuses it: do not
+return such a value from a stable function. `curry-function` returns such a
+`lambda`, so it is refused.
+
+`macroexpand` of a defining form, such as `(macroexpand '(defun f () 1))`,
+is refused too, though expanding it defines nothing. A stable call refuses
+a macro classed as a write before the macro runs, whoever calls it, which
+keeps the check in one place.
 
 The rule is strict. A stable function may not mutate even a value it made
 itself. Use the copying form instead: `assoc` for `assoc!`, `append` for

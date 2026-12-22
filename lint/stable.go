@@ -43,6 +43,9 @@ var AnalyzerStableMutation = &Analyzer{
 		"same file. The check looks at that body only; a function it calls is " +
 		"checked at run time. Builtins of other packages are not known here.",
 	Run: func(pass *Pass) error {
+		if !mentionsStable(pass.Exprs) {
+			return nil
+		}
 		run := newMutationRun(pass)
 		seen := make(map[*lisp.LVal]bool)
 		forEachStableBody(run, func(cb *callback, outer *lexScope) {
@@ -107,6 +110,9 @@ var AnalyzerStableMutableGlobal = &Analyzer{
 		"function is an inline lambda or a symbol naming a defun of the same file, " +
 		"one hop.",
 	Run: func(pass *Pass) error {
+		if !mentionsStable(pass.Exprs) {
+			return nil
+		}
 		changed := changedGlobals(pass.Exprs)
 		if len(changed) == 0 {
 			return nil
@@ -146,6 +152,15 @@ var AnalyzerStableMutableGlobal = &Analyzer{
 // written in, whose locals it can see, or nil for a defun.  The checks used to walk raw s-expressions,
 // which read a let* binding (trace (get doc "trace")) as a call of trace, a
 // formal named set as a call of set, and quoted data as reads.
+//
+// Every nested lambda is walked, also one the function only builds and
+// returns.  Whether a lambda runs inside the stable call is not decidable
+// from the source: a let-bound lambda may be called, passed to map, or
+// returned.  Skipping by position was tried and missed real refusals
+// (a let-bound lambda passed to map) while still reporting a closure
+// returned through if.  So the check reports them all, and a stable
+// function that returns a closure that mutates when a caller runs it later
+// takes a nolint comment, which docs/lint-checks.md describes.
 func walkStableCode(cb *callback, outer *lexScope, visit func(n *codewalk.Node, local bool)) {
 	walkScoped(cb.body, cb.params, outer, func(n *codewalk.Node, local bool, _ *lexScope) bool {
 		visit(n, local)
@@ -158,6 +173,26 @@ func walkStableCode(cb *callback, outer *lexScope, visit func(n *codewalk.Node, 
 type lexScope struct {
 	names  map[string]bool
 	parent *lexScope
+}
+
+// bind records name in sc.  The map is made at the first name, because
+// most scopes the walker opens (a call's let, a body) bind few or none and
+// the checks run on every file.
+func (sc *lexScope) bind(name string) {
+	if sc.names == nil {
+		sc.names = make(map[string]bool, 2)
+	}
+	sc.names[name] = true
+}
+
+// mentionsStable reports whether any symbol of exprs is stable, in any
+// package.  Both checks need a (stable f) form, and most files have none,
+// so they skip the scope-aware walks, which cost allocations on every file
+// (the LintCorpus benchmark gate), with this one cheap pass over the forms.
+func mentionsStable(exprs []*lisp.LVal) bool {
+	return astutil.MentionsSymbol(exprs, func(name string) bool {
+		return unqualifiedLispName(name) == "stable" || strings.HasSuffix(name, ":stable")
+	})
 }
 
 // bound reports whether a local binding of sc or a scope it resolves in
@@ -190,9 +225,9 @@ func (sc *lexScope) bound(name string) bool {
 // resolves in, as the analysis package's resolver does, and an Outer
 // scope skips the scope it is nested in.
 func walkScoped(forms []*lisp.LVal, params []string, outer *lexScope, visit func(n *codewalk.Node, local bool, sc *lexScope) bool) {
-	cur := &lexScope{names: map[string]bool{}, parent: outer}
+	cur := &lexScope{parent: outer}
 	for _, p := range params {
-		cur.names[p] = true
+		cur.bind(p)
 	}
 	var saved []*lexScope
 	w := codewalk.Walker{Visit: func(n *codewalk.Node) bool {
@@ -203,7 +238,7 @@ func walkScoped(forms []*lisp.LVal, params []string, outer *lexScope, visit func
 			if n.Outer && cur.parent != nil {
 				parent = cur.parent
 			}
-			cur = &lexScope{names: map[string]bool{}, parent: parent}
+			cur = &lexScope{parent: parent}
 			return true
 		case lisp.WalkLeave:
 			if len(saved) > 0 {
@@ -213,7 +248,7 @@ func walkScoped(forms []*lisp.LVal, params []string, outer *lexScope, visit func
 			return true
 		case lisp.WalkBind:
 			if n.Node.Type == lisp.LSymbol {
-				cur.names[n.Node.Str] = true
+				cur.bind(n.Node.Str)
 			}
 			return true
 		case lisp.WalkForm:

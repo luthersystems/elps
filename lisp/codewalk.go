@@ -1585,13 +1585,21 @@ func rebuiltList(orig *LVal, cells []*LVal) *LVal {
 //
 // form is not modified: see CodeWalker for what the result shares with it.
 // A failed expansion returns the LError.
+//
+// Inside a stable call the Lisp builtin refuses a macro's gensym, because
+// it returns the expansion as data and the names would be part of the
+// answer.  This method allows it: Go code may run the expansion instead,
+// and elps cannot tell which it does.  So a host builtin that returns the
+// expansion to Lisp must be classed EffectWrites or stay unclassified,
+// which keeps stable code from calling it (see WithEffect).
 func (env *LEnv) MacroExpandAll(form *LVal) *LVal {
 	return env.macroExpandAll(form, false)
 }
 
 // MacroExpandAllLowered is MacroExpandAll that also expands each special
 // operator with a lowering (HasLowering) into it, as CodeWalker.Lower does:
-// the result holds the forms the replaced macros expanded to.
+// the result holds the forms the replaced macros expanded to.  What
+// MacroExpandAll says about stable calls holds here too.
 func (env *LEnv) MacroExpandAllLowered(form *LVal) *LVal {
 	return env.macroExpandAll(form, true)
 }

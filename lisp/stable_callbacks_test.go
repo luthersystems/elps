@@ -197,3 +197,24 @@ func TestStableMacroexpandGensymRefused(t *testing.T) {
 	v := mustLoad(t, env, `(macroexpand '(mm))`)
 	assert.Equal(t, lisp.LSymbol, v.Type)
 }
+
+// trace names a temporary as a user macro's gensym does, so a stable
+// function may log with it.
+func TestStableTrace(t *testing.T) {
+	env, _ := stableEnv(t)
+	v := mustLoad(t, env, `(map 'list (stable (lambda (x) (+ (trace x) 1))) '(1 2))`)
+	assert.Equal(t, "'(2 3)", v.String())
+}
+
+// Go code that expands a form and runs it keeps no generated name, so the Go
+// API allows a macro's gensym inside a stable call, as eval does.  A host
+// builtin that returned the expansion must be classed as a write.
+func TestStableGoMacroExpandAllThenEval(t *testing.T) {
+	env, _ := stableEnv(t)
+	env.AddBuiltins(false, lisp.WithEffect(&testBuiltinDef{name: "host-run", formals: lisp.Formals("form"),
+		fn: func(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
+			return env.Eval(env.MacroExpandAll(args.Cells[0]))
+		}}, lisp.EffectPure))
+	v := mustLoad(t, env, `(call-stable (stable (lambda () (host-run (car '((trace 1)))))))`)
+	assert.Equal(t, "1", v.String())
+}

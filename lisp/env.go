@@ -2257,7 +2257,9 @@ func (env *LEnv) evalSExpr(ctx context.Context, s *LVal) *LVal {
 	}
 }
 
-// MacroCall invokes macro fun with argument list args.
+// MacroCall invokes macro fun with argument list args.  Inside a stable
+// call the expansion may hold names from the symbol counter: see
+// MacroExpandAll for what that asks of a host builtin that returns it.
 func (env *LEnv) MacroCall(fun, args *LVal) *LVal {
 	defer env.Runtime.beginEval()()
 	var result *LVal
