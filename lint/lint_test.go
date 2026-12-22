@@ -2224,7 +2224,7 @@ func TestBracketListIgnored(t *testing.T) {
 
 func TestDefaultAnalyzers(t *testing.T) {
 	analyzers := DefaultAnalyzers()
-	assert.Len(t, analyzers, 48)
+	assert.Len(t, analyzers, 50)
 	names := AnalyzerNames()
 	assert.Equal(t, []string{
 		"blank-read",
@@ -2267,6 +2267,8 @@ func TestDefaultAnalyzers(t *testing.T) {
 		"schema-type-union",
 		"set-usage",
 		"shadowing",
+		"stable-mutable-global",
+		"stable-mutation",
 		"test-outside-test-file",
 		"undefined-symbol",
 		"unnecessary-progn",
@@ -2738,7 +2740,9 @@ func TestSeverity_AnalyzerDefaults(t *testing.T) {
 		// Error: a comparator with a side effect does not merely read
 		// oddly, it makes the sort's result depend on how many times the
 		// runtime happened to call the predicate.
-		"comparator-mutation": SeverityError,
+		"comparator-mutation":   SeverityError,
+		"stable-mutation":       SeverityError,
+		"stable-mutable-global": SeverityWarning,
 		// Warning, not error: a callback that writes to the collection it is
 		// walking is sometimes deliberate, and unlike a comparator it runs a
 		// defined number of times in a defined order.

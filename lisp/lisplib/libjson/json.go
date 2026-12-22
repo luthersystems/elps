@@ -75,7 +75,7 @@ func LoadPackage(env *lisp.LEnv) *lisp.LVal {
 // every VM sharing s also shares; do not publish such an environment as a
 // template.
 func Builtins(s *Serializer) []*libutil.Builtin {
-	return []*libutil.Builtin{
+	defs := []*libutil.Builtin{
 		libutil.FunctionDoc("message-bytes", lisp.Formals("json-message"), s.MessageBytesBuiltin,
 			`Extracts the raw byte content from a native JSON message object
 			(one produced by dump-message, or a json.RawMessage supplied by
@@ -311,6 +311,8 @@ func Builtins(s *Serializer) []*libutil.Builtin {
 			without warning. Affects all load functions that don't
 			explicitly pass :exact-integers. Returns nil.`),
 	}
+	libutil.Classify(effects, defs)
+	return defs
 }
 
 // Dump serializes the structure of v as a JSON formatted byte slice.

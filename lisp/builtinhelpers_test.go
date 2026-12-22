@@ -359,6 +359,7 @@ var typePredicates = map[string]struct {
 	"string?":       {"v.Type == lisp.LString", func(v *lisp.LVal) bool { return v.Type == lisp.LString }},
 	"bytes?":        {"v.Type == lisp.LBytes", func(v *lisp.LVal) bool { return v.Type == lisp.LBytes }},
 	"tagged-value?": {"v.Type == lisp.LTaggedVal", func(v *lisp.LVal) bool { return v.Type == lisp.LTaggedVal }},
+	"stable?":       {"lisp.IsStable(v)", lisp.IsStable},
 }
 
 // predicateInputs is a value of every type, and the values the oracle list

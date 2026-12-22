@@ -338,6 +338,12 @@ Rules:
   outermost method call on the object returns. A call that a method or
   `:check` makes on the same object runs without a check, so a method may
   pass through a state `:check` refuses, and `:check` may call methods.
+* A `:check` marked with `(stable f)` runs with the stable guard on: a
+  call in it that could change state, such as `set!` or `s:set-field!`,
+  raises `impure-call` instead of running. A check that changes state
+  makes an object's validity depend on how often it was checked, and the
+  mark turns that mistake into an error. An unmarked `:check` runs as
+  before. See "Stable functions" in the language reference.
 * A method call is atomic: see "Method calls are atomic" below.
 * The runtime enforces three rules with the condition `record-error`, a
   child of `error`: see "Rules the runtime enforces" below.

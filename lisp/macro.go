@@ -93,7 +93,9 @@ var langMacros = []*langBuiltin{
 // RegisterDefaultMacro adds the given function to the list returned by
 // DefaultMacros.
 func RegisterDefaultMacro(name string, formals *LVal, fn LBuiltin) {
-	userMacros = append(userMacros, &langBuiltin{name, sealedFormalsCopy(formals), fn, ""})
+	def := &langBuiltin{name, sealedFormalsCopy(formals), fn, ""}
+	hostDefaults[def] = true
+	userMacros = append(userMacros, def)
 }
 
 // DefaultMacros returns the default set of LBuiltinDef added to LEnv objects
@@ -1368,7 +1370,10 @@ func macroTrace(env *LEnv, args *LVal) *LVal {
 	if expr.IsError() {
 		return expr
 	}
-	sym := env.GenSym()
+	sym := env.expansionGenSym("lisp:trace")
+	if sym.IsError() {
+		return sym
+	}
 	if msg.IsNil() {
 		msg = String("TRACE")
 	}

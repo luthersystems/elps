@@ -102,6 +102,9 @@ func (t *RecordType) Value() *lisp.LVal {
 		Formals:  lisp.Formals(lisp.VarArgSymbol, "fields"),
 		Captures: lisp.Cells{lisp.Native(goTypeTag{t: t})}.List(),
 		Eval:     evalGoType,
+		// Calling the type builds a new object and runs the field checks
+		// and Check, which must not run Lisp or change state.
+		Effect: lisp.EffectPure,
 	})
 }
 

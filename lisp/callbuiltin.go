@@ -95,6 +95,13 @@ func BuiltinFunc(name string) BuiltinRef {
 // frame, as it was for the hand-written b.Eval(env, QExpr(args)) this
 // replaces.  It does not recover panics; call it from a builtin, which the
 // evaluator already guards.
+//
+// It does not apply the stable-call guard (LEnv.CallStable): it is a Go
+// builtin calling another, and inside a stable call the outer builtin's
+// effect class already covers what its Go code does, CallBuiltin calls
+// included.  A builtin classed Pure or Reads may use assoc! on a value it
+// built itself, as any Go code may change its own data; it must not change
+// a value it was handed, whether through CallBuiltin or directly.
 func (env *LEnv) CallBuiltin(b BuiltinRef, args ...*LVal) (*LVal, error) {
 	def := b.def()
 	if def == nil {

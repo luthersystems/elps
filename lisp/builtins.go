@@ -306,6 +306,34 @@ var (
 		{"unpack", Formals("f", "lis"), builtinUnpack,
 			`Calls f with the elements of lis as individual arguments.
 			Equivalent to (apply f lis).`},
+		{"stable", Formals("f"), builtinStable,
+			`Returns function f marked stable: a promise that f changes
+			nothing, so a host may call it several times in one transaction
+			and reuse the answers. A stable function may read state, log and
+			raise errors. When a host relies on the mark (for example a
+			filter it calls once per element), f may not call a builtin that
+			mutates any value or binding, even one f made (assoc!, append!,
+			set!), or that changes global or host state (set, defun, gensym,
+			a ledger write). Such a call does not run: it raises impure-call,
+			which ignore-errors, try and a catch-all handler do not catch.
+			Lisp functions f calls, and the callbacks of map and foldl, are
+			checked the same way. f itself is not changed; called directly,
+			the result behaves as f does. Returns f when it is already stable.
+
+			Stable is not pure. f may read host state such as a ledger, so
+			its answer can change when what it reads changes; the host
+			decides when a saved answer is out of date (substrate clears its
+			cache when the transaction writes). A host cannot see Lisp globals change, so f
+			should not read a global the program changes: pass the value as
+			an argument. Mark a function stable when it is called often with
+			the same arguments and only reads, such as a permission check or
+			a lookup. The lint checks stable-mutation and
+			stable-mutable-global find the two mistakes in source. See
+			"Stable functions" in the language guide.
+
+			    (set 'visible? (stable (lambda (doc) (not (get doc "deleted")))))`},
+		{"stable?", Formals("value"), builtinStableP,
+			`Returns true if value is a function that stable marked.`},
 		{"flip", Formals("binary-function"), builtinFlip,
 			`Returns a new function that calls binary-function with its two
 			arguments swapped.`},
@@ -648,7 +676,9 @@ func sealDefaultFormals() {
 // RegisterDefaultBuiltin adds the given function to the list returned by
 // DefaultBuiltins.
 func RegisterDefaultBuiltin(name string, formals *LVal, fn LBuiltin) {
-	userBuiltins = append(userBuiltins, &langBuiltin{name, sealedFormalsCopy(formals), fn, ""})
+	def := &langBuiltin{name, sealedFormalsCopy(formals), fn, ""}
+	hostDefaults[def] = true
+	userBuiltins = append(userBuiltins, def)
 }
 
 // sealedFormalsCopy deep-copies a caller-supplied formals list for entry
@@ -945,7 +975,46 @@ func builtinSet(env *LEnv, v *LVal) *LVal {
 	return env.GetGlobal(v.Cells[0])
 }
 
+// builtinGensym is (gensym).  It returns the next name from the runtime's
+// symbol counter.
+//
+// Inside a stable call the counter is off limits.  A host that reused a
+// stable answer instead of calling again would leave the counter, and every
+// later generated name, different from a run without reuse.  So a stable
+// function's own code may not call gensym: it raises impure-call.
+//
+// The exception is a macro expanding inside the stable call.  A macro that
+// makes a hygienic temporary with gensym is ordinary, and refusing it made
+// every stable function that used one fail.  The name still comes from the
+// runtime's counter, because only that counter keeps it apart from every
+// other expansion's name.  A count of the stable call's own was tried: it
+// repeated names across calls, so a closure one stable call built, run in
+// another, had its temporary shadowed by the other call's (a gen@0@1 in
+// both).  A name made this way is a variable of the expansion's code, which
+// the program does not keep, and every endorser runs the same calls with the
+// same reuse, so the counter still agrees between them.
+//
+// An expansion that macroexpand, macroexpand-1 or macroexpand-all start
+// is different: they return the expansion as data, so its names would be
+// part of the stable answer, and a reused answer would hold names a new
+// call does not give.  gensym is refused there (Runtime.stableDataExpand).
+// A macro that quotes a gensym name into its expansion, as
+// (quote <gensym>), makes the same leak; the lint checks do not catch it,
+// and docs/lang.md names it.
 func builtinGensym(env *LEnv, args *LVal) *LVal {
+	return env.expansionGenSym("lisp:gensym")
+}
+
+// expansionGenSym returns the next name from the symbol counter for a
+// macro's temporary, or, inside a stable call, an impure-call naming what
+// unless the rule of builtinGensym allows it.  The core macro trace uses it
+// too, so it follows the same rule as a user macro that calls gensym: it
+// used to be refused outright, which made (trace x), a log, fail in stable
+// code that may log.
+func (env *LEnv) expansionGenSym(what string) *LVal {
+	if r := env.Runtime; r.InStable() && (r.stableExpanding == 0 || r.stableDataExpand != 0) {
+		return env.ImpureCall(what)
+	}
 	return env.GenSym()
 }
 
@@ -954,6 +1023,7 @@ func builtinIdentity(env *LEnv, args *LVal) *LVal {
 }
 
 func builtinMacroExpand(env *LEnv, args *LVal) *LVal {
+	defer env.Runtime.exitDataExpansion(env.Runtime.enterDataExpansion())
 	form := args.Cells[0]
 	if form.Type != LSExpr {
 		return env.Errorf("first argument is not a list: %v", form.Type)
@@ -997,6 +1067,7 @@ func builtinMacroExpand(env *LEnv, args *LVal) *LVal {
 }
 
 func builtinMacroExpand1(env *LEnv, args *LVal) *LVal {
+	defer env.Runtime.exitDataExpansion(env.Runtime.enterDataExpansion())
 	form := args.Cells[0]
 	if form.Type != LSExpr {
 		return env.Errorf("first argument is not a list: %v", form.Type)
@@ -2861,18 +2932,18 @@ func builtinInsertSorted(env *LEnv, args *LVal) *LVal {
 		// there); this probe used to Copy both on every step of the search.
 		a, b := item, inCells[i]
 		if keyFun != nil {
-			a = env.callValueFunction(keyFun, Cells{a}.List())
+			a = env.callValueCallback(keyFun, Cells{a}.List())
 			if a.IsError() {
 				sortErr = a
 				return false
 			}
-			b = env.callValueFunction(keyFun, Cells{b}.List())
+			b = env.callValueCallback(keyFun, Cells{b}.List())
 			if b.IsError() {
 				sortErr = b
 				return false
 			}
 		}
-		ok := env.callValueFunction(p, Cells{a, b}.List())
+		ok := env.callValueCallback(p, Cells{a, b}.List())
 		if ok.IsError() {
 			sortErr = ok
 			return false
@@ -2934,7 +3005,7 @@ func builtinSearchSorted(env *LEnv, args *LVal) *LVal {
 		// builtin hands its callback arguments over; evaluating an
 		// S-expression here would call the predicate through a path that
 		// charges no step of its own for a native callback.
-		ok := env.callValueFunction(p, Cells{SharedInt(i)}.List())
+		ok := env.callValueCallback(p, Cells{SharedInt(i)}.List())
 		if ok.IsError() {
 			sortErr = ok
 			return false
@@ -4021,7 +4092,7 @@ func builtinAllP(env *LEnv, args *LVal) *LVal {
 		return env.Errorf("second argument is not a proper sequence: %v", list.Type)
 	}
 	for _, v := range seqCells(list) {
-		ok := env.callValueFunction(pred, Cells{v}.List())
+		ok := env.callValueCallback(pred, Cells{v}.List())
 		if ok.IsError() {
 			return ok
 		}
@@ -4048,7 +4119,7 @@ func builtinAnyP(env *LEnv, args *LVal) *LVal {
 		return env.Errorf("second argument is not a list: %v", list.Type)
 	}
 	for _, v := range seqCells(list) {
-		ok := env.callValueFunction(pred, Cells{v}.List())
+		ok := env.callValueCallback(pred, Cells{v}.List())
 		if ok.IsError() {
 			return ok
 		}

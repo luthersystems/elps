@@ -66,6 +66,10 @@ func (rt *Runtime) DefineCondition(child, parent string) error {
 			return errors.New("condition is the root of every condition and cannot be defined")
 		case CondInternalPanic:
 			return errors.New("internal-panic cannot be defined")
+		case CondImpureCall:
+			// A parent would let its handler catch the refusal, and a child
+			// would share its escape from ignore-errors (isImpureCall).
+			return errors.New("impure-call cannot be defined")
 		}
 	}
 	if old := rt.ConditionParent(child); old != "" {

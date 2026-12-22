@@ -203,6 +203,9 @@ func newLispObject(desc *recordDesc, caps *lisp.LVal) *lisp.LVal {
 		Formals:  objectFormals(),
 		Captures: caps,
 		Eval:     evalLispObject,
+		// An object call reads a field or runs a Lisp method, which is
+		// checked as it runs.  s:set-field! is its own builtin.
+		Effect: lisp.EffectPure,
 	})
 }
 
@@ -424,6 +427,21 @@ func runRecordCheck(env *lisp.LEnv, desc *recordDesc, tcaps, obj *lisp.LVal) *li
 		defer func() {
 			caps.Cells[objState] = prev //elps:mutates puts back the object's own call state
 		}()
+	}
+	if lisp.IsStable(check) {
+		// A check that changes state makes an object's validity depend on
+		// how many times it was checked.  A :check the program marked
+		// stable has promised not to, so it runs with the stable guard
+		// on, and a write in it raises impure-call where it happens.  An
+		// unmarked :check runs as before.
+		if _, err := env.CallStable(check, obj); err != nil {
+			var lerr *lisp.ErrorVal
+			if errors.As(err, &lerr) {
+				return (*lisp.LVal)(lerr)
+			}
+			return env.Error(err)
+		}
+		return nil
 	}
 	if r := env.FunCall(check, lisp.Cells{obj}.List()); r.IsError() {
 		return r

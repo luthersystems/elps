@@ -63,6 +63,9 @@ type RecordSpec struct {
 	// Implements are interfaces the type must satisfy.  A Go type is
 	// sealed, so NewRecordType checks them at once.
 	Implements []*Interface
+	// DefaultEffect is Default's effect class, as MethodSpec.Effect is a
+	// method's.
+	DefaultEffect lisp.Effect
 }
 
 // FieldSpec describes one field of a Go record type.
@@ -107,6 +110,13 @@ type MethodSpec struct {
 	Name string
 	// Doc describes the method.
 	Doc string
+	// Effect is the method's effect class (lisp.Effect).  Inside a stable
+	// call (lisp.LEnv.CallStable) a method whose class is not stable
+	// raises impure-call instead of running.  The zero value refuses:
+	// the method is Go code, so only its author knows whether it changes
+	// the object or anything else.  A method that only reads may set
+	// lisp.EffectPure; one that sets a field is lisp.EffectMutates.
+	Effect lisp.Effect
 }
 
 // RecordType is a record type defined in Go.  It is immutable and safe to
@@ -280,6 +290,10 @@ func (t *RecordType) object(caps *lisp.LVal) *lisp.LVal {
 		Formals:  objectFormals(),
 		Captures: caps,
 		Eval:     t.eval,
+		// A getter only reads, and a stable function may call it.  A
+		// method or Default is Go code with its own class, which eval
+		// checks per op.
+		Effect: lisp.EffectChecked,
 	})
 }
 
@@ -292,6 +306,9 @@ func (t *RecordType) eval(env *lisp.LEnv, args, caps *lisp.LVal) *lisp.LVal {
 	obj := Record{caps: caps, t: t}
 	if op.Type == lisp.LSymbol {
 		if m := t.methods[op.Str]; m != nil {
+			if env.Runtime.InStable() && !m.Effect.Stable() {
+				return env.ImpureCall(fmt.Sprintf("%s '%s", t.spec.DisplayName, op.Str))
+			}
 			if msg := t.arity[op.Str].checkCall(rest); msg != "" {
 				return env.ErrorConditionf(BadArgs, "%s: method %s %s", t.spec.DisplayName, op.Str, msg)
 			}
@@ -313,6 +330,9 @@ func (t *RecordType) eval(env *lisp.LEnv, args, caps *lisp.LVal) *lisp.LVal {
 		}
 	}
 	if t.spec.Default != nil {
+		if env.Runtime.InStable() && !t.spec.DefaultEffect.Stable() {
+			return env.ImpureCall(fmt.Sprintf("%s %s", t.spec.DisplayName, env.Render(op)))
+		}
 		return t.guarded(env, obj, func() *lisp.LVal { return t.spec.Default(env, obj, op, rest) })
 	}
 	return env.ErrorCondition(t.spec.UnknownOp, op)

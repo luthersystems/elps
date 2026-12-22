@@ -29,8 +29,9 @@ func Result(v *LVal) (*LVal, error) {
 //
 //   - "" when err is nil;
 //   - the condition of err when err is a *ErrorVal itself;
-//   - the condition of a wrapped internal panic, which keeps its identity
-//     through a wrap (see ErrorCondition);
+//   - the condition of a wrapped internal panic or guard-raised
+//     impure-call, which keep their identity through a wrap (see
+//     ErrorCondition);
 //   - "error" for every other error.  A *ErrorVal wrapped with fmt.Errorf
 //     and %w becomes a new error with condition "error", so handler-bind
 //     no longer sees the inner condition.  ConditionOf agrees with that.
@@ -48,7 +49,7 @@ func ConditionOf(err error) string {
 		return e.Str
 	}
 	var wrapped *ErrorVal
-	if errors.As(err, &wrapped) && wrapped != nil && IsInternalPanic((*LVal)(wrapped)) {
+	if errors.As(err, &wrapped) && wrapped != nil && keepsIdentityWrapped((*LVal)(wrapped)) {
 		return wrapped.Str
 	}
 	return "error"
