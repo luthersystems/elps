@@ -5,8 +5,6 @@ package libschema_test
 import (
 	"errors"
 	"fmt"
-	"strconv"
-	"strings"
 	"testing"
 
 	"github.com/luthersystems/elps/lisp"
@@ -293,16 +291,11 @@ func TestTypedArgsLisp(t *testing.T) {
 	require.Equal(t, "5", parityOutcome(env, `((inv :n 1) 'attach (led :n 5))`), "the new led")
 	require.Equal(t, "error:wrong-type", parityOutcome(env, `((inv :n 1) 'attach (old-led :n 5))`))
 
-	// A built-in type name builds no validator, so a typed call takes no
-	// gensym and later gensym names do not move.
-	gensyms := evalString(t, env, `(list (gensym) (progn ((T :n 1) 'sum 1 2) ((T :n 1) 'tagged :tag "a") (gensym)) (gensym))`)
-	num := func(v *lisp.LVal) int {
-		n, err := strconv.Atoi(strings.TrimLeft(v.Str, "gen"))
-		require.NoError(t, err, v.Str)
-		return n
-	}
-	a, b, c := num(gensyms.Cells[0]), num(gensyms.Cells[1]), num(gensyms.Cells[2])
-	require.Equal(t, c-b, b-a, "a typed call took a gensym")
+	// A built-in type name builds no validator, which would take an
+	// internal number, on a typed call.
+	before := env.Runtime.GenInternalID()
+	evalString(t, env, `(list ((T :n 1) 'sum 1 2) ((T :n 1) 'tagged :tag "a"))`)
+	require.Equal(t, before+1, env.Runtime.GenInternalID(), "a typed call built a validator")
 
 	// Each element of a typed &rest argument costs one step.  Steps are
 	// counted under a limit.

@@ -8,7 +8,7 @@ import "github.com/luthersystems/elps/lisp"
 // Go.  A type is what a typed formal takes: a built-in type name, a record
 // type (Lisp or Go, the full check), s:ref of one, an interface or another
 // validator.  A built-in type name is read from typeNameChecks, so a test
-// builds nothing and takes no gensym.
+// builds nothing.
 //
 // Only wrong-type and failed-constraint mean "v is not a T".  Any other
 // condition propagates: a value that is not a type (bad-arguments), a

@@ -123,13 +123,13 @@ func TestCallStableRefusesEffects(t *testing.T) {
 		{"through an unmarked helper", `(mutate-arg (sorted-map))`},
 		{"through map", `(map 'list (lambda (x) (host-write)) '(1))`},
 		{"gensym", `(gensym)`},
-		{"curry-function", `(curry-function + 1)`},
-		{"macroexpand of trace", `(macroexpand '(trace 1))`},
+		{"macroexpand of a macro that calls gensym", `(macroexpand '(tmp 1))`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			env, writes := stableEnv(t)
-			mustLoad(t, env, `(defun mutate-arg (m) (assoc! m "k" 1))`)
+			mustLoad(t, env, `(defun mutate-arg (m) (assoc! m "k" 1))
+				(defmacro tmp (x) (let ([g (gensym)]) (quasiquote (let ([(unquote g) (unquote x)]) (unquote g)))))`)
 			mustLoad(t, env, `(set 'f (stable (lambda () `+tc.body+`)))`)
 			requireImpure(t, load(t, env, `(call-stable f)`))
 			assert.Zero(t, *writes, "a refused builtin must not run")

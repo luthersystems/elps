@@ -15,45 +15,44 @@ import (
 
 // effects classifies the validator builtins.  Running a validator
 // (validate) and reading one (describe) only inspect their arguments, so they
-// are Pure.  Every constructor names its validator from the runtime's symbol
-// counter, the counter gensym advances (runtimeSymbol), so it is Writes: a
-// host that reused a stable answer instead of calling again would leave the
-// counter, and every later name, different from a run without reuse.
+// are Pure.  So is every constructor: it builds a validator from its
+// arguments, and the number in its name is not gensym's (runtimeSymbol).
+// error-stack can show the name, as it can a lambda's; docs/lang.md tells
+// stable code not to return it.
 var effects = map[string]lisp.Effect{
-	"make-validator": lisp.EffectWrites,
-	"in":             lisp.EffectWrites,
-	"gt":             lisp.EffectWrites,
-	"gte":            lisp.EffectWrites,
-	"lt":             lisp.EffectWrites,
-	"lte":            lisp.EffectWrites,
-	"positive":       lisp.EffectWrites,
-	"negative":       lisp.EffectWrites,
+	"make-validator": lisp.EffectPure,
+	"in":             lisp.EffectPure,
+	"gt":             lisp.EffectPure,
+	"gte":            lisp.EffectPure,
+	"lt":             lisp.EffectPure,
+	"lte":            lisp.EffectPure,
+	"positive":       lisp.EffectPure,
+	"negative":       lisp.EffectPure,
 	"validate":       lisp.EffectPure,
-	"len":            lisp.EffectWrites,
-	"lengt":          lisp.EffectWrites,
-	"lengte":         lisp.EffectWrites,
-	"lenlt":          lisp.EffectWrites,
-	"lenlte":         lisp.EffectWrites,
-	"of":             lisp.EffectWrites,
-	"has-key":        lisp.EffectWrites,
-	"may-have-key":   lisp.EffectWrites,
-	"no-other-keys":  lisp.EffectWrites,
-	"when":           lisp.EffectWrites,
-	"is-true":        lisp.EffectWrites,
-	"is-false":       lisp.EffectWrites,
-	"is-truthy":      lisp.EffectWrites,
-	"is-falsy":       lisp.EffectWrites,
-	"not":            lisp.EffectWrites,
-	"regexp":         lisp.EffectWrites,
-	"map-of":         lisp.EffectWrites,
+	"len":            lisp.EffectPure,
+	"lengt":          lisp.EffectPure,
+	"lengte":         lisp.EffectPure,
+	"lenlt":          lisp.EffectPure,
+	"lenlte":         lisp.EffectPure,
+	"of":             lisp.EffectPure,
+	"has-key":        lisp.EffectPure,
+	"may-have-key":   lisp.EffectPure,
+	"no-other-keys":  lisp.EffectPure,
+	"when":           lisp.EffectPure,
+	"is-true":        lisp.EffectPure,
+	"is-false":       lisp.EffectPure,
+	"is-truthy":      lisp.EffectPure,
+	"is-falsy":       lisp.EffectPure,
+	"not":            lisp.EffectPure,
+	"regexp":         lisp.EffectPure,
+	"map-of":         lisp.EffectPure,
 	"describe":       lisp.EffectPure,
 }
 
 // recordEffects classifies the record builtins.  The % functions register a
 // type or a method in the runtime, which outlives the call, so they are
-// Writes.  ref builds a validator, which takes a name from the runtime's
-// symbol counter as the other validator constructors do, so it is Writes
-// too.  set-field! changes the record it is given.  The rest read a record.
+// Writes.  ref builds a validator, so it is Pure, as the constructors are.
+// set-field! changes the record it is given.  The rest read a record.
 var recordEffects = map[string]lisp.Effect{
 	"%make-record":    lisp.EffectWrites,
 	"%add-method":     lisp.EffectWrites,
@@ -62,7 +61,7 @@ var recordEffects = map[string]lisp.Effect{
 	"fields":          lisp.EffectPure,
 	"is?":             lisp.EffectPure,
 	"as":              lisp.EffectPure,
-	"ref":             lisp.EffectWrites,
+	"ref":             lisp.EffectPure,
 	"record?":         lisp.EffectPure,
 }
 

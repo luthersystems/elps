@@ -142,7 +142,10 @@ func macroBenchmarkSimple(env *LEnv, args *LVal) *LVal {
 	name := args.Cells[0]
 	exprs := args.Cells[1:]
 	lang := env.Runtime.Registry.Lang
-	countsym := env.GenSym()
+	countsym := env.macroTemp(args, "n")
+	if countsym.IsError() {
+		return countsym
+	}
 	body := make([]*LVal, 0, 2+len(exprs))
 	body = append(body, Symbol(lang+":dotimes"), Cells{Symbol("_"), countsym}.SExpr())
 	body = append(body, exprs...)

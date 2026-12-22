@@ -134,5 +134,41 @@ case: the operator still takes the one ID the `lisp:let` of the old expansion
 took, so lambda names (`_funN`) in error text and stack traces keep their
 numbers. That costs one counter increment and removes a second visible
 change. Lisp macros, and Go macros still using that API,
-can still collide with a user symbol of the same spelling. Porting other
-macros or changing the Lisp API is outside this change.
+can still collide with a user symbol of the same spelling. Changing the Lisp
+API is outside this change.
+
+## Core macros
+
+`trace`, `curry-function`, `deftype` and `benchmark-simple` name their
+temporaries as `NewGenSyms` does, through `LEnv.macroTemp`, which differs in
+two ways. It charges one step for each argument node past the 1024-node
+budget, because elps expands a macro call each time a function body runs, and
+a `curry-function` over a large quoted list would otherwise do work that no
+step limit bounds. And it returns an ordinary error, not a panic, for an
+argument symbol of the highest level, which typed JSON can load.
+
+A fixed name would be cheaper, but it is wrong for these macros. Each puts
+forms the caller wrote inside the scope of its temporary. A Lisp macro can
+take the temporary out of one expansion and use it in the arguments of
+another, and the second expansion would capture it
+(`TestInternalNamesHygiene`). The `testing` asserts evaluate the caller's
+forms outside the `let` that binds their temporaries, so they do use fixed
+names, `expected@0@1` and `actual@0@1`. `NewGenSyms` never writes level 0, so
+the two kinds of name cannot meet.
+
+The limits of `NewGenSyms` apply to these macros too: separate expansions can
+share a name, and a printed expansion cannot be read back. The runtime
+counter gave neither limit, at the price below.
+
+## Who may move the gensym counter
+
+Only the Lisp `gensym` builtin. A program can print or store what `gensym`
+returns, so every internal use of the counter is visible to programs: when
+elps took one name more or fewer, later names changed, and peers that must
+agree on output had to upgrade together. That happened for `get-default` and
+for `s:bool`, and it happened once more, for every macro and validator, when
+this rule was made. A Go macro names its temporaries with `NewGenSyms`. A value elps
+builds, such as a validator, takes its number from `Runtime.GenInternalID`.
+Lisp code sees that number only in the name `error-stack` gives an unnamed
+function, where a lambda's number shows too. `TestOnlyGensymMovesTheCounter` checks the
+source, because a behavior test cannot see a macro nobody has written yet.

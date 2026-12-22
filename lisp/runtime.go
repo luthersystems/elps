@@ -79,6 +79,7 @@ type Runtime struct {
 	nativeWork             int64         // Units of work the current outermost native walk has done; see EnterNative.
 	numenv                 atomicCounter
 	numsym                 atomicCounter
+	numinternal            atomicCounter // Names elps gives its own values; see GenInternalID.
 	closures               atomicCounter // Closures created so far; let* reads it to learn whether an initializer could have captured its scope.
 	macroExpSeq            int64         // monotonic counter for macroExpansionInfo.ID
 	LegacyKeywordFormals   bool          // Accept keyword parameter names with v1.61 semantics; see WithLegacyKeywordFormals.
@@ -581,8 +582,31 @@ func (r *Runtime) closuresCreated() uint64 {
 	return r.closures.Load()
 }
 
+// GenInternalID returns the next number for naming a value elps
+// or a host makes, such as a schema validator, whose name shows only in
+// error text, stack traces and Go tools.
+//
+// It exists to keep such names off the counter gensym reads.  A program can
+// read that counter back, so every internal use of it is part of what a
+// program sees: building one validator fewer, or porting a macro to Go,
+// used to change the gensym names of programs that never asked for one, and
+// peers that must agree on output had to upgrade together.  With a counter
+// of its own, an internal change moves only internal names.  That is also
+// why a stable call may take a number, as it may take a lambda's.  Lisp code
+// can see one only by asking error-stack for the name of an unnamed frame.
+//
+// Numbers never repeat in a runtime, and a VM of a template continues from
+// the template's, so names stay unique across inherited values.
+func (r *Runtime) GenInternalID() uint64 {
+	return uint64(r.numinternal.Add(1))
+}
+
 // GenSym returns the next genNNNNNNNN name from this runtime's counter.
-// Go macros should use NewGenSyms for deterministic temporary bindings.
+//
+// The counter belongs to the program, which can read it with the Lisp gensym
+// builtin, so no other elps code moves it (TestOnlyGensymMovesTheCounter).
+// Go macros should use NewGenSyms for their temporary bindings, and Go code
+// that names a value it builds should use GenInternalID.
 func (r *Runtime) GenSym() string {
 	// "gen" plus at least eight decimal digits, zero-padded, as
 	// fmt.Sprintf("gen%08d") produced; one allocation, the final string.

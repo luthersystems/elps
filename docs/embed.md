@@ -793,10 +793,12 @@ Keep its temporary bindings within the expansion: independent expansions
 may reuse names. The [design and limits](internals/gensym.md) explain why
 this prevents capture and why ordinary source nesting can reuse a level.
 The Lisp `gensym` builtin and `env.GenSym()` retain their history-dependent
-`genNNNNNNNN` names. A macro ported to `NewGenSyms` no longer advances that
-counter, so the numbers later `gensym` calls print change: `get-default`
-used to take two, and a `(gensym)` after it now prints a lower number than
-before.
+`genNNNNNNNN` names. A program can print or store them, so no elps macro or
+validator takes one: elps can then change how many names it uses without
+changing a program's output. Do the same in host code. A Go macro that calls
+`env.GenSym()` moves the numbers later `gensym` calls print. Use
+`NewGenSyms` for a macro's temporaries, and `Runtime.GenInternalID` to number
+a value whose name appears only in error text and stack traces.
 
 Use `env.ErrorfAt(form, format, values...)` for argument validation so an
 error points at the offending form. For example, this macro binds a name to
@@ -2729,8 +2731,8 @@ It expands builtin macros (implemented in Go) and checks their expansions.
 It does not run a macro written in Lisp: it checks the call's argument
 count and skips its arguments. It is an evaluation of its own, and it
 charges one step per list and per expansion, as `MacroExpandAll` does. Like
-`MacroExpandAll`, it advances the gensym counter when a builtin macro it
-expands calls `GenSym` (`trace`, `curry-function`, `deftype`). Use it with
+`MacroExpandAll`, it advances the gensym counter when a host's Go macro it
+expands calls `GenSym`. Use it with
 `libjson.DurableSharing` to check the old closures that migrated values
 keep (see `docs/internals/durable-json.md`).
 

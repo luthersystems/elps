@@ -409,39 +409,49 @@ var (
 		"expr-sym", "expr", "expr-text")
 )
 
+// expectedTemp and actualTemp are the temporaries of the assert macros.  They
+// are fixed because each template evaluates the caller's forms outside the
+// let that binds them, so no caller form can see them.  They take no gensym,
+// which would move the names a program's own gensym returns, and the reader
+// cannot produce @ in a symbol (docs/internals/gensym.md).
+const (
+	expectedTemp = "expected@0@1"
+	actualTemp   = "actual@0@1"
+)
+
 func (s *TestSuite) MacroAssertStringEq(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 	expectExpr, sExpr := args.Cells[0], args.Cells[1]
-	expectSym, sSym := env.GenSym(), env.GenSym()
+	expectSym, sSym := lisp.Symbol(expectedTemp), lisp.Symbol(actualTemp)
 	return assertStringEqForm.Expand(expectSym, expectExpr, sSym, sExpr,
 		lisp.String(env.Render(expectExpr)), lisp.String(env.Render(sExpr)))
 }
 
 func (s *TestSuite) MacroAssertNumEq(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 	expectExpr, nExpr := args.Cells[0], args.Cells[1]
-	expectSym, nSym := env.GenSym(), env.GenSym()
+	expectSym, nSym := lisp.Symbol(expectedTemp), lisp.Symbol(actualTemp)
 	return assertNumEqForm.Expand(expectSym, expectExpr, nSym, nExpr,
 		lisp.String(env.Render(expectExpr)), lisp.String(env.Render(nExpr)))
 }
 
 func (s *TestSuite) MacroAssertEqual(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 	expectExpr, exprExpr := args.Cells[0], args.Cells[1]
-	expectSym, exprSym := env.GenSym(), env.GenSym()
+	expectSym, exprSym := lisp.Symbol(expectedTemp), lisp.Symbol(actualTemp)
 	return assertEqualForm.Expand(expectSym, expectExpr, exprSym, exprExpr, lisp.String(env.Render(exprExpr)))
 }
 
 func (s *TestSuite) MacroAssertNil(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 	exprExpr := args.Cells[0]
-	return assertNilForm.Expand(env.GenSym(), exprExpr, lisp.String(env.Render(exprExpr)))
+	return assertNilForm.Expand(lisp.Symbol(actualTemp), exprExpr, lisp.String(env.Render(exprExpr)))
 }
 
 func (s *TestSuite) MacroAssertNotNil(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 	exprExpr := args.Cells[0]
-	return assertNotNilForm.Expand(env.GenSym(), exprExpr, lisp.String(env.Render(exprExpr)))
+	return assertNotNilForm.Expand(lisp.Symbol(actualTemp), exprExpr, lisp.String(env.Render(exprExpr)))
 }
 
 func (s *TestSuite) MacroAssertNot(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 	exprExpr := args.Cells[0]
-	return assertNotForm.Expand(env.GenSym(), exprExpr, lisp.String(env.Render(exprExpr)))
+	return assertNotForm.Expand(lisp.Symbol(actualTemp), exprExpr, lisp.String(env.Render(exprExpr)))
 }
 
 type Test struct {

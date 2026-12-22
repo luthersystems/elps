@@ -198,8 +198,7 @@ func TestStableMacroexpandGensymRefused(t *testing.T) {
 	assert.Equal(t, lisp.LSymbol, v.Type)
 }
 
-// trace names a temporary as a user macro's gensym does, so a stable
-// function may log with it.
+// trace is a log, so a stable function may use it.
 func TestStableTrace(t *testing.T) {
 	env, _ := stableEnv(t)
 	v := mustLoad(t, env, `(map 'list (stable (lambda (x) (+ (trace x) 1))) '(1 2))`)
@@ -215,6 +214,7 @@ func TestStableGoMacroExpandAllThenEval(t *testing.T) {
 		fn: func(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 			return env.Eval(env.MacroExpandAll(args.Cells[0]))
 		}}, lisp.EffectPure))
-	v := mustLoad(t, env, `(call-stable (stable (lambda () (host-run (car '((trace 1)))))))`)
+	mustLoad(t, env, `(defmacro tmp (x) (let ([g (gensym)]) (quasiquote (let ([(unquote g) (unquote x)]) (unquote g)))))`)
+	v := mustLoad(t, env, `(call-stable (stable (lambda () (host-run (car '((tmp 1)))))))`)
 	assert.Equal(t, "1", v.String())
 }

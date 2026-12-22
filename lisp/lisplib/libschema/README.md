@@ -363,8 +363,8 @@ Rules:
   interface or a validator. Only `wrong-type` and `failed-constraint`
   make `s:is?` false. Any other error propagates: a TYPE that is not a
   type, a step limit, or a condition a `:check` raises itself (raise
-  `failed-constraint` in `:check` to make `s:is?` false). A built-in type
-  name takes no gensym. Go: `libschema.Is(env, v, typ)` and
+  `failed-constraint` in `:check` to make `s:is?` false). A test of a
+  built-in type name builds nothing. Go: `libschema.Is(env, v, typ)` and
   `libschema.As(env, v, typ)`.
 * `match` (a `lisp` special operator) uses `s:is?` for its type
   patterns: `[o order]` matches an `order` object, and
