@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/luthersystems/elps/internal/lambdalist"
 	"os"
 	"slices"
 	"sort"
@@ -768,6 +769,12 @@ func renameable(sym *analysis.Symbol, cfg *Config, preserved *preservationSet) b
 		return false
 	}
 	name := sym.Name
+	if name == lambdalist.Blank {
+		// _ binds nothing and reading it is an error at run time.  A new
+		// name would bind it and make the read work, so the minified
+		// program would no longer fail where its source fails.
+		return false
+	}
 	if name == "" || strings.Contains(name, ":") || strings.HasPrefix(name, ":") || strings.HasPrefix(name, "%") {
 		return false
 	}

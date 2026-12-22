@@ -27,9 +27,12 @@ func TestLetPattern(t *testing.T) {
 		{`(let ([(list (vector a _) b) (list (vector 1 2) 3)]) (+ a b))`, "4"},
 		{`(let ([[s s:string] "hi"]) s)`, `"hi"`},
 		{`(let ([(list [a s:int] _) '(1 2)]) a)`, "1"},
-		{`(let ([1 1] ["s" "s"] [() ()] ['a 'a] [_ 7]) _)`, "7"},
-		// A symbol name is a plain binding, also _.
-		{`(let ([_ 5]) _)`, "5"},
+		{`(let ([1 1] ["s" "s"] [() ()] ['a 'a] [_ 7]) 'ok)`, "'ok"},
+		// A symbol name is a plain binding.  _ is the exception: it binds
+		// nothing, and reading it is an error, as in Go.
+		{`(let ([x 5]) x)`, "5"},
+		{`(let ([_ 5]) _)`, "error: cannot use _ as value"},
+		{`(let ([_ 5] [_ 6] [x 7]) x)`, "7"},
 		{`(let ([x 1] [(list y) (list 2)]) (+ x y))`, "3"},
 		// let evaluates every initializer in the scope around it, so a
 		// later initializer does not see a pattern's names.

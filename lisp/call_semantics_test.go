@@ -479,6 +479,87 @@ func TestLambdaListLarge(t *testing.T) {
 	assert.Equal(t, "duplicate formal argument name: x0", result.Cells[0].Str)
 }
 
+// The blank formal _ works like Go's blank identifier: a lambda list may
+// repeat it, it binds nothing, and reading it is an error.  Phyla written
+// before the duplicate-name check take ignored arguments as (_ _ id).
+func TestBlankFormal(t *testing.T) {
+	const blankRead = "cannot use _ as value: _ binds nothing; give the argument or variable a name to read it"
+	for _, constructor := range []string{
+		`((lambda (%s) id) 1 2 3)`,
+		`(defun f (%s) id) (f 1 2 3)`,
+		`(defmacro m (%s) id) (m 1 2 3)`,
+		`(labels ((f (%s) id)) (f 1 2 3))`,
+		`(flet ((f (%s) id)) (f 1 2 3))`,
+		`(macrolet ((m (%s) id)) (m 1 2 3))`,
+	} {
+		source := fmt.Sprintf(constructor, "_ _ id")
+		t.Run(source, func(t *testing.T) {
+			result := newCallSemanticsEnv(t).LoadString("blank.lisp", source)
+			assert.Equal(t, "3", result.String())
+		})
+	}
+	for _, tc := range []struct{ source, want string }{
+		// Every lambda-list group may hold _, more than once.
+		{`((lambda (_ &optional _ &rest _) 'ok) 1 2 3 4)`, "'ok"},
+		{`((lambda (_ &key _ a) a) 1 :_ 2 :a 3)`, "3"},
+		{`((lambda (&rest _) 'ok))`, "'ok"},
+		// A repeated real name is still refused, next to blanks too.
+		{`(lambda (_ a _ a) a)`, "duplicate formal argument name: a"},
+		// Reading _ is an error wherever it was written, and with any
+		// number of _ formals: a single _ binds nothing either.
+		{`((lambda (_ _) _) 1 2)`, blankRead},
+		{`((lambda (_) _) 1)`, blankRead},
+		{`((lambda (c &rest _) (car _)) 1 2)`, blankRead},
+		{`(let ((_ 1)) _)`, blankRead},
+		{`(dotimes (_ 2) _)`, blankRead},
+		// A package binding of _ cannot be read, so no outer _ leaks into
+		// a function that ignored its argument.
+		{`(set '_ 1) ((lambda (_ _) _) 2 3)`, blankRead},
+		{`(set '_ 1) user:_`, blankRead},
+		{`(set '_ 1) _`, blankRead},
+		// A function designator resolves through the package too.
+		{`(defun _ (x) x) (funcall '_ 1)`, blankRead},
+		{`(defun _ (x) x) (map 'list '_ '(1))`, blankRead},
+		// set returns the value it was given, as for any other name.
+		{`(set '_ 1)`, "1"},
+		{`(set 'user:_ 1)`, "1"},
+		// Assigning _ discards the value, as Go's _ = v does.
+		{`(set! _ 1)`, "()"},
+		{`(let* ((_ 1) (_ 2) (x 3)) x)`, "3"},
+		// :_ is a keyword, not the blank name.
+		{`:_`, ":_"},
+		{`(set ':_ 1)`, "value cannot be assigned to a keyword: :_"},
+	} {
+		t.Run(tc.source, func(t *testing.T) {
+			result := newCallSemanticsEnv(t).LoadString("blank.lisp", tc.source)
+			if result.Type == lisp.LError {
+				require.Len(t, result.Cells, 1)
+				assert.Equal(t, tc.want, result.Cells[0].Str)
+				return
+			}
+			assert.Equal(t, tc.want, result.String())
+		})
+	}
+	t.Run("large list", func(t *testing.T) {
+		// Past the validator's small-list scan, blanks may still repeat.
+		env := newCallSemanticsEnv(t)
+		names := make([]string, 0, 21)
+		for range 20 {
+			names = append(names, "_")
+		}
+		names = append(names, "id")
+		require.Equal(t, lisp.LFun, env.Lambda(lisp.Formals(names...), nil).Type)
+	})
+	t.Run("Get", func(t *testing.T) {
+		// The Go API refuses the read too, with the error's source at the
+		// symbol.
+		env := newCallSemanticsEnv(t)
+		result := env.Get(lisp.Symbol("_"))
+		require.Equal(t, lisp.LError, result.Type)
+		assert.Equal(t, blankRead, result.Cells[0].Str)
+	})
+}
+
 func TestLambdaListCallBackstop(t *testing.T) {
 	for _, tc := range []struct{ formals, message string }{
 		{"&rest", "function formal argument list contains a control symbol at an invalid location: &rest"},

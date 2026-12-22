@@ -39,6 +39,20 @@ func TestMinifySource_DeterministicAndScopeAware(t *testing.T) {
 	assert.Equal(t, "value", map1.MinifiedToOriginal["x3"])
 }
 
+// _ binds nothing and reading it is an error, so the minifier keeps it: a
+// new name would bind it and make a failing read work.
+func TestMinifySource_KeepsBlank(t *testing.T) {
+	src := []byte(`(defun a2 (x) (let ((_ x)) _))
+(defun a3 (x) (let* ((_ x) (_ 2)) (list _)))
+(defun a4 (_ _ x) (flet ((_ (y) y)) (_ x)))
+`)
+	out, _, err := MinifySource(src, "blank.lisp", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "(defun x1 (x2) (let ((_ x2)) _))\n"+
+		"(defun x3 (x4) (let* ((_ x4) (_ 2)) (list _)))\n"+
+		"(defun x5 (_ _ x6) (flet ((_ (x7) x7)) (_ x6)))\n", string(out))
+}
+
 func TestMinifySource_PreservesQuotedDataAndQualifiedSymbols(t *testing.T) {
 	src := []byte(`(defun demo (value)
   '(value pkg:qualified :kw)

@@ -351,6 +351,24 @@ func TestDuplicateBinding_Pattern(t *testing.T) {
 	assert.Empty(t, lintCheck(t, AnalyzerDuplicateBinding, `(let* ([(list a) (list 1)] [a 2]) a)`))
 }
 
+// _ is never bound, so a set! of it is legal (it discards the value) and
+// not an undefined symbol.
+func TestUndefinedSymbol_Blank(t *testing.T) {
+	diags := lintCheckSemantic(t, AnalyzerUndefinedSymbol, "(defun g () (set! _ (list 1)) 2)\n(set! _ 3)")
+	assertNoDiags(t, diags)
+	// A read of _ that nothing binds is still an error: it always fails.
+	diags = lintCheckSemantic(t, AnalyzerUndefinedSymbol, "(defun f () (car _))")
+	assertDiagOnLine(t, diags, 1, "undefined symbol: _")
+}
+
+// _ binds nothing, so repeating it in one binding list is not a duplicate
+// (the blank-read check covers reading it).
+func TestDuplicateBinding_Blank(t *testing.T) {
+	assert.Empty(t, lintCheck(t, AnalyzerDuplicateBinding, `(let ((_ (f)) (_ (g)) (x 1)) x)`))
+	assert.Empty(t, lintCheck(t, AnalyzerDuplicateBinding, `(flet ((_ () 1) (_ () 2)) 3)`))
+	assertHasDiag(t, lintCheck(t, AnalyzerDuplicateBinding, `(let ((_ 1) (a 1) (a 2)) a)`), "duplicate let binding: a")
+}
+
 func TestLetBindings_Positive_LetStar(t *testing.T) {
 	diags := lintCheck(t, AnalyzerLetBindings, `(let* (x 42) x)`)
 	assert.Len(t, diags, 2) // both x and 42 are "not a list"
@@ -2206,9 +2224,10 @@ func TestBracketListIgnored(t *testing.T) {
 
 func TestDefaultAnalyzers(t *testing.T) {
 	analyzers := DefaultAnalyzers()
-	assert.Len(t, analyzers, 49)
+	assert.Len(t, analyzers, 50)
 	names := AnalyzerNames()
 	assert.Equal(t, []string{
+		"blank-read",
 		"builtin-arity",
 		"builtin-shadowing",
 		"comparator-mutation",
@@ -2695,6 +2714,7 @@ func TestSeverity_AnalyzerDefaults(t *testing.T) {
 		"defun-structure":               SeverityError,
 		"lambda-list":                   SeverityError,
 		"duplicate-binding":             SeverityWarning,
+		"blank-read":                    SeverityWarning,
 		"duplicate-keyword":             SeverityWarning,
 		"handler-order":                 SeverityWarning,
 		"record-set-outside-method":     SeverityWarning,
