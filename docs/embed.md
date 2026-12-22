@@ -798,7 +798,9 @@ validator takes one: elps can then change how many names it uses without
 changing a program's output. Do the same in host code. A Go macro that calls
 `env.GenSym()` moves the numbers later `gensym` calls print. Use
 `NewGenSyms` for a macro's temporaries, and `Runtime.GenInternalID` to number
-a value whose name appears only in error text and stack traces.
+a value that needs an identity of its own. Give the value a name too, if it
+can appear in an error: `error-stack` and error text show a host's FID as it
+is, and the number in it depends on what ran before.
 
 Use `env.ErrorfAt(form, format, values...)` for argument validation so an
 error points at the offending form. For example, this macro binds a name to

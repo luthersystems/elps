@@ -889,10 +889,7 @@ func (r *valueRenderer) errorValue(e *ErrorVal, g cycleGuard) {
 		r.text(": ")
 	} else if stack := (*LVal)(e).CallStack(); stack != nil && stack.Top() != nil {
 		top := stack.Top()
-		name := top.Name
-		if name == "" {
-			name = top.FID
-		}
+		name := top.displayName()
 		qualified := top.Package != "" && top.Package != DefaultUserPackage
 		if qualified {
 			r.text(top.Package)

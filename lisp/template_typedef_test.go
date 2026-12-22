@@ -15,9 +15,9 @@ func TestTemplateTypedefRequiresOnlyRegisteredBuiltinApproval(t *testing.T) {
 	cases := []struct{ code, want string }{
 		{`(set 'box (new lisp:typedef 'user:box identity)) (new box 17)`, `#{user:box 17}`},
 		{`(deftype twice (x) (* x 2)) (new twice 21)`, `#{user:twice 42}`},
-		{`(new lisp:typedef 1 identity)`, `typedef.lisp:1:1: lisp:_fun2: first argument is not a symbol: 'int`},
-		{`(new lisp:typedef 'user:bad 1)`, `typedef.lisp:1:1: lisp:_fun2: second argument is not a function: 'int`},
-		{`(new lisp:typedef 'user:bad if)`, `typedef.lisp:1:1: lisp:_fun2: second argument is not a regular function`},
+		{`(new lisp:typedef 1 identity)`, `typedef.lisp:1:1: lisp:typedef: first argument is not a symbol: 'int`},
+		{`(new lisp:typedef 'user:bad 1)`, `typedef.lisp:1:1: lisp:typedef: second argument is not a function: 'int`},
+		{`(new lisp:typedef 'user:bad if)`, `typedef.lisp:1:1: lisp:typedef: second argument is not a regular function`},
 	}
 	check := func(label string, env *lisp.LEnv) {
 		t.Helper()

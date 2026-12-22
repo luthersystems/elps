@@ -592,8 +592,10 @@ func (r *Runtime) closuresCreated() uint64 {
 // used to change the gensym names of programs that never asked for one, and
 // peers that must agree on output had to upgrade together.  With a counter
 // of its own, an internal change moves only internal names.  That is also
-// why a stable call may take a number, as it may take a lambda's.  Lisp code
-// can see one only by asking error-stack for the name of an unnamed frame.
+// why a stable call may take a number, as it may take a lambda's: no text
+// Lisp code can read shows one of elps's (see package funname).  A host that
+// puts the number in a FID of its own shows it, because elps cannot know
+// that FID's form.
 //
 // Numbers never repeat in a runtime, and a VM of a template continues from
 // the template's, so names stay unique across inherited values.

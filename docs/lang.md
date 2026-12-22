@@ -629,11 +629,6 @@ the answer. A macro that quotes a generated name into its expansion, as
 returns, makes the same kind of answer, and nothing refuses it: do not
 return such a value from a stable function.
 
-`error-stack` names an unnamed function by a number, such as `_fun12` for a
-lambda or `s:_validation_fun_00000002` for a validator. The number depends on
-what ran before, so do not return it from a stable function either. Nothing
-refuses it.
-
 `macroexpand` of a defining form, such as `(macroexpand '(defun f () 1))`,
 is refused too, though expanding it defines nothing. A stable call refuses
 a macro classed as a write before the macro runs, whoever calls it, which
@@ -3401,6 +3396,12 @@ The `"file"` value is the source name the library reported when the file was
 loaded, not a host path: for the built-in libraries it is the bare file name
 (`"main.lisp"`, not `"/srv/app/main.lisp"`), and an embedder's own library
 decides it (see "Source names in error stacks" in docs/embed.md).
+
+A function with no name shows as what it is: `user:lambda` for a lambda made
+in package `user`, `s:validator` for a schema validator. Tell two of them
+apart by the frame's source location. Error messages and stack traces use the
+same words. They hold no number, because a number would depend on what ran
+before and on the elps version, and a program can return or store this list.
 
 Frames removed by tail-call optimization are not in the list. Like
 `rethrow`, `error-stack` signals an error when called outside a handler.

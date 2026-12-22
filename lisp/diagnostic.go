@@ -83,11 +83,7 @@ func diagnosticFrameName(s *diagnostic.Session, f *CallFrame) {
 	if f.Package != "" && f.Package != DefaultUserPackage {
 		s.Text(f.Package, ":")
 	}
-	name := f.Name
-	if name == "" {
-		name = f.FID
-	}
-	s.Text(name)
+	s.Text(f.displayName())
 }
 
 func diagnosticLocation(s *diagnostic.Session, loc *token.Location) {

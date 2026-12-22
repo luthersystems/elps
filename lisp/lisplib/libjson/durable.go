@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"unicode/utf8"
 
+	"github.com/luthersystems/elps/internal/funname"
 	"github.com/luthersystems/elps/lisp"
 )
 
@@ -959,7 +960,7 @@ func (e *durableEncoder) body(v *lisp.LVal, key any, shareable bool, depth int) 
 		if _, ok := key.(funObjKey); ok {
 			s, ok := e.saved[key]
 			if !ok {
-				return fmt.Errorf("durable json: function %s:%s was not saved", v.Package(), v.FID())
+				return fmt.Errorf("durable json: function %s:%s was not saved", v.Package(), funname.Display(v.FID()))
 			}
 			if err := e.savedBody(s, depth); err != nil {
 				return err

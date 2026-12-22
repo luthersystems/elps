@@ -61,9 +61,9 @@ func getDefaultExpansion(m, k, d string) string {
 // TestGetDefaultMatchesMacroExpansion runs the operator and the old macro's
 // expansion in two fresh environments and compares what a program can see:
 // the result, the order of the side effects, the error (condition, message
-// and the function name in front of the message), and the name of a lambda
-// made afterwards.  That name draws from the environment ID counter, which
-// the expansion's let advanced.
+// and the function name in front of the message), and the error of a lambda
+// made afterwards.  The operator makes one environment fewer than the
+// expansion's let did, and that must not show in the lambda's name.
 func TestGetDefaultMatchesMacroExpansion(t *testing.T) {
 	const prelude = `
 		(set 'log ())
@@ -101,7 +101,7 @@ func TestGetDefaultMatchesMacroExpansion(t *testing.T) {
 	} {
 		t.Run(args[0]+" "+args[1]+" "+args[2], func(t *testing.T) {
 			// run returns the result, the Go error text, the side-effect
-			// log and the name of a lambda made afterwards.
+			// log and the error text of a lambda made afterwards.
 			run := func(form string) [4]string {
 				env := newGenSymsEnv(t)
 				require.NoError(t, lisp.GoError(env.LoadString("prelude.lisp", prelude)))
@@ -110,14 +110,14 @@ func TestGetDefaultMatchesMacroExpansion(t *testing.T) {
 				if err := lisp.GoError(got); err != nil {
 					goErr = err.Error()
 				}
-				fn := env.LoadString("after.lisp", `(lambda () 1)`)
-				require.NoError(t, lisp.GoError(fn))
+				after := env.LoadString("after.lisp", `((lambda () 1) 2)`)
+				require.Contains(t, after.String(), "lambda: invalid number of arguments")
 				// The hand-written expansion sits at other positions than
 				// the call form, so drop the position from the error.
 				position := regexp.MustCompile(`^form\.lisp:\d+:\d+: `)
 				return [4]string{
 					position.ReplaceAllString(got.String(), ""), position.ReplaceAllString(goErr, ""),
-					env.LoadString("log.lisp", `log`).String(), fn.FID(),
+					env.LoadString("log.lisp", `log`).String(), after.String(),
 				}
 			}
 			call := `(get-default ` + args[0] + ` ` + args[1] + ` ` + args[2] + `)`
@@ -126,7 +126,7 @@ func TestGetDefaultMatchesMacroExpansion(t *testing.T) {
 			// The lowering (macroexpand-all :lower true) must evaluate as
 			// the macro's expansion did, so it is the third column.
 			low := run(`(eval (macroexpand-all '` + call + ` :lower true))`)
-			for i, what := range []string{"result", "error text", "side effects", "name of the next lambda"} {
+			for i, what := range []string{"result", "error text", "side effects", "error of the next lambda"} {
 				assert.Equal(t, want[i], got[i], what)
 				assert.Equal(t, want[i], low[i], "lowered: "+what)
 			}

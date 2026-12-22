@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 
+	"github.com/luthersystems/elps/internal/funname"
 	"github.com/luthersystems/elps/parser/token"
 )
 
@@ -132,10 +133,7 @@ func (f *CallFrame) QualifiedFunName(ignore ...string) string {
 	if f == nil {
 		return ""
 	}
-	name := f.Name
-	if f.Name == "" {
-		name = f.FID
-	}
+	name := f.displayName()
 	if f.Package == "" {
 		return name
 	}
@@ -149,6 +147,16 @@ func (f *CallFrame) QualifiedFunName(ignore ...string) string {
 	buf.WriteString(":")
 	buf.WriteString(name)
 	return buf.String()
+}
+
+// displayName is the frame's name in every text elps makes for a program or
+// a person, so the number in an unnamed function's FID stays out of all of
+// them (see package funname).
+func (f *CallFrame) displayName() string {
+	if f.Name != "" {
+		return f.Name
+	}
+	return funname.Display(f.FID)
 }
 
 func (f *CallFrame) String() string {
@@ -166,10 +174,7 @@ func (f *CallFrame) desc() string {
 	if f.TROBlock {
 		mod.WriteString(" [tro-blocked]")
 	}
-	name := f.FID
-	if f.Name != "" {
-		name = f.Name
-	}
+	name := f.displayName()
 	if f.Package != "" {
 		name = f.Package + ":" + name
 	}

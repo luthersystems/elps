@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/luthersystems/elps/internal/funname"
 	"github.com/luthersystems/elps/internal/lambdalist"
 	"github.com/luthersystems/elps/parser/token"
 )
@@ -88,7 +89,9 @@ func InitializeTypedef(env *LEnv) *LVal {
 	// nested callbacks merely to admit the core type system (#622).
 	ctor := newCapturedBuiltin(CapturedFun{
 		Package: env.Runtime.Package.Name,
-		FID:     lambdaFIDPrefix + strconv.FormatUint(uint64(env.Runtime.GenEnvID()), 10),
+		// A runtime has one metatype, so its constructor needs no number,
+		// and errors from (new lisp:typedef ...) name what was called.
+		FID:     "typedef",
 		Formals: Formals("name", "ctor"),
 		Eval: func(env *LEnv, args, _ *LVal) *LVal {
 			sym := args.Cells[0]
@@ -1178,10 +1181,6 @@ func (env *LEnv) validateLambdaFormals(formals *LVal) *LVal {
 	return nil
 }
 
-// lambdaFIDPrefix starts the FID of each function value the runtime
-// numbers itself, a lambda or a typedef constructor: _fun<N>.
-const lambdaFIDPrefix = "_fun"
-
 // newLambda builds a lambda over validated cells (formals, then body).
 func (env *LEnv) newLambda(pkg string, loc *token.Location, cells []*LVal) *LVal {
 	// Every function value that captures an environment is built here, so
@@ -1189,8 +1188,8 @@ func (env *LEnv) newLambda(pkg string, loc *token.Location, cells []*LVal) *LVal
 	// captured the let* scope (see closuresCreated).
 	env.Runtime.closures.Add(1)
 	var name [24]byte
-	copy(name[:], lambdaFIDPrefix)
-	fid := strconv.AppendUint(name[:len(lambdaFIDPrefix)], uint64(env.Runtime.GenEnvID()), 10)
+	copy(name[:], funname.LambdaPrefix)
+	fid := strconv.AppendUint(name[:len(funname.LambdaPrefix)], uint64(env.Runtime.GenEnvID()), 10)
 	fun := &LVal{
 		Type: LFun,
 		//elps:aliases deliberate in-runtime alias: a lambda's location is the defining form's parse location, already frozen before evaluation reaches this constructor, and the function value lives inside the same runtime as env.loc
@@ -1200,9 +1199,9 @@ func (env *LEnv) newLambda(pkg string, loc *token.Location, cells []*LVal) *LVal
 			// call binds the formals in a fresh child of it (see bind), which
 			// is the same scope chain the former per-function child
 			// environment produced, minus one LEnv (and its scope map) per
-			// definition, per call-site Copy, and per fork remap.  The FID
-			// still consumes exactly one environment ID, so generated names
-			// are unchanged.
+			// definition, per call-site Copy, and per fork remap.  The FID's
+			// number is an environment ID, which keeps it unique; no text
+			// shows it (see package funname).
 			fid: string(fid),
 			pkg: pkg,
 			env: env,

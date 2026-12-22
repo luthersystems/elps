@@ -17,6 +17,7 @@ import (
 
 	"github.com/luthersystems/elps/lisp"
 	"github.com/luthersystems/elps/lisp/lisplib"
+	"github.com/luthersystems/elps/lisp/lisplib/libjson"
 	elpsparser "github.com/luthersystems/elps/parser"
 )
 
@@ -190,4 +191,67 @@ func TestOnlyGensymMovesTheCounter(t *testing.T) {
 		return nil
 	}))
 	assert.Equal(t, 2, found, "the scan should see gensym's own calls")
+}
+
+// TestUnnamedFunctionNames checks that text a program or a person reads
+// does not depend on how many environments, validators or names came
+// before.  It runs each failing program after different amounts of such
+// work: a release that makes one environment fewer looks the same to a
+// program as less work before it.
+func TestUnnamedFunctionNames(t *testing.T) {
+	for _, tc := range []struct{ src, message, functions string }{
+		{`((lambda (x) x))`, "lambda: invalid number of arguments: 0", `'("user:lambda")`},
+		{`(funcall (lambda (x) (+ x "y")) 1)`, "lisp:+: argument is not a number: string", `'("lisp:+" "user:lambda" "lisp:funcall")`},
+		{`(funcall (s:gt 5) 1 2)`, "s:validator: invalid number of arguments: 2", `'("s:validator" "lisp:funcall")`},
+		{`(funcall (s:make-validator "small" s:int) 1 2)`, "s:validator: invalid number of arguments: 2", `'("s:validator" "lisp:funcall")`},
+		{`(map 'list (curry-function + 1) '("x"))`, "lisp:+: argument is not a number: string", `'("lisp:+" "lisp:apply" "user:lambda" "lisp:map")`},
+		{`(new lisp:typedef 1 identity)`, "lisp:typedef: first argument is not a symbol: 'int", `'("lisp:typedef" "lisp:new")`},
+	} {
+		var first string
+		for _, work := range []int{0, 1, 7} {
+			env := newInternalNamesEnv(t)
+			for range work {
+				require.False(t, env.LoadString("work", `(let ((a 1)) (s:gt a) (gensym) (lambda () a))`).IsError())
+			}
+			err := lisp.GoError(env.LoadString("p.lisp", tc.src))
+			require.Error(t, err, tc.src)
+			var ev *lisp.ErrorVal
+			require.ErrorAs(t, err, &ev)
+			var trace strings.Builder
+			_, werr := ev.WriteTrace(&trace)
+			require.NoError(t, werr)
+			functions := env.LoadString("p.lisp", `(handler-bind ((condition (lambda (c &rest _)
+				(map 'list (lambda (f) (get f "function")) (error-stack))))) `+tc.src+`)`).String()
+
+			assert.Contains(t, err.Error(), tc.message, tc.src)
+			// The innermost frames are the program's; handler-bind is below.
+			assert.Equal(t, strings.TrimSuffix(tc.functions, ")")+` "lisp:handler-bind")`, functions, tc.src)
+			for _, f := range (*lisp.LVal)(ev).CallStack().Frames {
+				trace.WriteString(f.String() + "\n")
+			}
+			text := err.Error() + "\n" + trace.String()
+			assert.NotContains(t, text, "_fun", tc.src)
+			if first == "" {
+				first = text
+			}
+			assert.Equal(t, first, text, "%s after %d rounds of other work", tc.src, work)
+		}
+	}
+}
+
+// TestSavedCurryBytes pins the bytes of a saved curry-function closure.  A
+// host may store them where peers compare them, so a new name for the
+// parameter is a breaking change even though the closure works the same.
+func TestSavedCurryBytes(t *testing.T) {
+	reg, err := libjson.NewFrozenDurableRegistry()
+	require.NoError(t, err)
+	for _, before := range []string{`()`, `(progn (gensym) (curry-function + 9) (s:gt 1))`} {
+		env := newInternalNamesEnv(t)
+		require.False(t, env.LoadString("before", before).IsError())
+		b, err := libjson.DumpDurable(env, env.LoadString("c", `(curry-function + 1)`), reg)
+		require.NoError(t, err)
+		assert.Equal(t, `["~#durable",[1,["~#closure",["user",null,["~#code",[`+
+			`["~#list",["~$\u0026rest","~$args@1@1"]],`+
+			`["~#list",["~$lisp:apply","~$+",1,"~$args@1@1"]]]]]]]]`, string(b))
+	}
 }

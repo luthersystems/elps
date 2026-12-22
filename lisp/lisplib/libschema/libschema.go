@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"sync/atomic"
 
+	"github.com/luthersystems/elps/internal/funname"
 	"github.com/luthersystems/elps/internal/funraw"
 	"github.com/luthersystems/elps/internal/templatepolicy"
 	"github.com/luthersystems/elps/lisp"
@@ -466,7 +467,7 @@ var symcounter atomic.Uint64
 // an env in hand should call NewValidatorEnv.  GenSymbol and NewValidator keep
 // the process-global counter only for callers that have no runtime.
 func GenSymbol() string {
-	return fmt.Sprintf("_validation_fun_%d", symcounter.Add(1))
+	return fmt.Sprintf(funname.ValidatorPrefix+"%d", symcounter.Add(1))
 }
 
 // runtimeSymbol names a validator from env's Runtime internal counter
@@ -482,7 +483,7 @@ func runtimeSymbol(env *lisp.LEnv) string {
 	if env == nil || env.Runtime == nil {
 		return GenSymbol()
 	}
-	return fmt.Sprintf("_validation_fun_%08d", env.Runtime.GenInternalID())
+	return fmt.Sprintf(funname.ValidatorPrefix+"%08d", env.Runtime.GenInternalID())
 }
 
 // validatorTag is a private zero-size type whose TYPE identifies a schema
@@ -624,7 +625,7 @@ func applyConstraint(env *lisp.LEnv, constraint *lisp.LVal, input *lisp.LVal) *l
 	// a field type any more than by calling it.
 	if env.Runtime.InStable() {
 		if e, _ := lisp.EffectOf(constraint); !e.Stable() {
-			return env.ImpureCall(fmt.Sprintf("%s:%s", constraint.Package(), constraint.FID()))
+			return env.ImpureCall(fmt.Sprintf("%s:%s", constraint.Package(), funname.Display(constraint.FID())))
 		}
 	}
 	return constraint.Builtin()(env, input)

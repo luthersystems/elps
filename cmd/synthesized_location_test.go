@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
-	"regexp"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -16,11 +15,6 @@ import (
 	"github.com/luthersystems/elps/lisp/lisplib"
 	"github.com/luthersystems/elps/parser"
 )
-
-// genFunName normalizes the generated name of an anonymous function
-// (_fun4) so a golden below does not pin how many lambdas the standard
-// library happens to construct before the program runs.
-var genFunName = regexp.MustCompile(`_fun\d+`)
 
 // renderRunError writes src to a file in its own directory, loads it exactly
 // as `elps run` does, and returns what `elps run` would have printed for the
@@ -50,7 +44,7 @@ func renderRunError(t *testing.T, name, src string) string {
 	require.Equal(t, lisp.LError, res.Type, "the program was expected to fail: %v", res)
 	var buf bytes.Buffer
 	renderLispErrorTo(t.Context(), &buf, lispErrorSource{runtime: env.Runtime, lerr: res}, file)
-	return genFunName.ReplaceAllString(buf.String(), "_funN")
+	return buf.String()
 }
 
 // TestSynthesizedFunctionsReportTheirConstructionSite pins the location a
@@ -113,7 +107,7 @@ func TestSynthesizedFunctionsReportTheirConstructionSite(t *testing.T) {
 			"   |\n" +
 			"   = note: in lisp:car at macro-child.lisp:1:46\n" +
 			"   = note: in lisp:apply at macro-child.lisp:1:46\n" +
-			"   = note: in _funN at macro-child.lisp:1:28\n" +
+			"   = note: in lambda at macro-child.lisp:1:28\n" +
 			"   = note: in lisp:funcall at macro-child.lisp:1:28\n" +
 			"   = note: try: elps lint macro-child.lisp\n",
 	}, {
