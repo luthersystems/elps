@@ -1720,6 +1720,7 @@ func builtinMacroExpandAllLowered(env *LEnv, args *LVal) *LVal {
 }
 
 func macroExpandAllArg(env *LEnv, form *LVal, lower bool) *LVal {
+	defer env.Runtime.exitDataExpansion(env.Runtime.enterDataExpansion())
 	if form.IsError() {
 		return form
 	}

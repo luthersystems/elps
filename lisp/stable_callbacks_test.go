@@ -3,7 +3,10 @@
 package lisp_test
 
 import (
+	"fmt"
 	"testing"
+
+	"github.com/luthersystems/elps/lisp"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -125,4 +128,72 @@ func TestStableCallbackRefusalNotSwallowed(t *testing.T) {
 	assert.Equal(t, 0, *writes)
 	v := mustLoad(t, env, `(ignore-errors (error 'impure-call "forged"))`)
 	assert.True(t, v.IsNil(), "%v", v)
+}
+
+// A host builtin that wraps a CallStable error in a Go error must not
+// turn the refusal into a plain error that the catch forms swallow: the
+// guard's mark survives the wrap, as an internal panic's does.
+func TestImpureCallWrappedByHost(t *testing.T) {
+	env, writes := stableEnv(t)
+	env.AddBuiltins(false, &testBuiltinDef{name: "wrap-stable", formals: lisp.Formals("f"),
+		fn: func(env *lisp.LEnv, a *lisp.LVal) *lisp.LVal {
+			v, err := env.CallStable(a.Cells[0])
+			if err != nil {
+				return env.Error(fmt.Errorf("filter: %w", err))
+			}
+			return v
+		}})
+	for _, src := range []string{
+		`(ignore-errors (wrap-stable (stable (lambda () (host-write)))))`,
+		`(handler-bind ((condition (lambda (c &rest _) 'caught))) (wrap-stable (stable (lambda () (host-write)))))`,
+	} {
+		requireImpure(t, load(t, env, src))
+	}
+	assert.Equal(t, 0, *writes)
+	// A wrapped impure-call a program raised itself stays catchable.
+	env.AddBuiltins(false, &testBuiltinDef{name: "wrap-forged", formals: lisp.Formals(),
+		fn: func(env *lisp.LEnv, _ *lisp.LVal) *lisp.LVal {
+			forged := env.LoadString("forged", `(error 'impure-call "forged")`)
+			return env.Error(fmt.Errorf("wrapped: %w", lisp.GoError(forged)))
+		}})
+	v := mustLoad(t, env, `(ignore-errors (wrap-forged))`)
+	assert.True(t, v.IsNil(), "%v", v)
+}
+
+// A macro's gensym inside a stable call takes a name from the runtime's
+// counter, so two expansions in different stable calls never share one.
+// A per-call count was tried and broke this: a closure built in one call,
+// run in another, had its temporary shadowed by the other call's.
+func TestStableGensymHygieneAcrossCalls(t *testing.T) {
+	env, _ := stableEnv(t)
+	mustLoad(t, env, `(defmacro b (v y) (let ((g (gensym))) (quasiquote (let (((unquote g) (unquote y))) (list (unquote v) (unquote g))))))
+(defmacro a (x) (let ((s (gensym))) (quasiquote (let (((unquote s) (unquote x))) (lambda () (b (unquote s) 2))))))
+(set 'mk (stable (lambda () (a 1))))
+(set 'run (stable (lambda (g) (funcall g))))`)
+	v := mustLoad(t, env, `(let ((g (call-stable mk))) (list (funcall g) (call-stable run g)))`)
+	assert.Equal(t, "'('(1 2) '(1 2))", v.String())
+}
+
+// macroexpand returns an expansion as data, so inside a stable call its
+// gensym names would be part of the answer: gensym is refused there, while
+// an ordinary expansion in the same call still names its temporary.
+func TestStableMacroexpandGensymRefused(t *testing.T) {
+	env, _ := stableEnv(t)
+	mustLoad(t, env, `(defmacro mm () (gensym))
+(defmacro m1 () (let ((s (gensym))) (quasiquote (let (((unquote s) 1)) (unquote s)))))`)
+	for _, src := range []string{
+		`(call-stable (stable (lambda () (macroexpand '(mm)))))`,
+		`(call-stable (stable (lambda () (macroexpand-1 '(mm)))))`,
+		`(call-stable (stable (lambda () (macroexpand-all '(list (mm)) :lower false))))`,
+	} {
+		requireImpure(t, load(t, env, src))
+	}
+	assert.Equal(t, "1", mustLoad(t, env, `(call-stable (stable (lambda () (m1))))`).String())
+	// A macro whose expander calls macroexpand makes code, not data, so
+	// the inner macro may name its temporary.
+	mustLoad(t, env, `(defmacro outer () (macroexpand '(m1)))`)
+	assert.Equal(t, "'(2 3)", mustLoad(t, env, `(map 'list (stable (lambda (x) (+ x (outer)))) '(1 2))`).String())
+	// Outside a stable call macroexpand may gensym as before.
+	v := mustLoad(t, env, `(macroexpand '(mm))`)
+	assert.Equal(t, lisp.LSymbol, v.Type)
 }

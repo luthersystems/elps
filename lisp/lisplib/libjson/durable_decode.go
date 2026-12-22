@@ -123,12 +123,16 @@ type durableDecoder struct {
 	// does.  arrays holds each array whose data is a holder of its own,
 	// for the size check at the end.  emptyObjs holds each empty list
 	// defined as an object.  See durable_views_decode.go.
-	storage   map[int]*decStorage
-	views     map[*lisp.LVal]*decView
-	dataUsed  map[*lisp.LVal]bool
-	storages  []*decStorage
-	arrays    []holderArray
-	emptyObjs []*lisp.LVal
+	storage  map[int]*decStorage
+	views    map[*lisp.LVal]*decView
+	dataUsed map[*lisp.LVal]bool
+	// closureMarks holds, for each closure header still being read, the
+	// stable copies of it that its own frames hold (stableFunction).
+	// closureValue fills them when the closure is complete.
+	closureMarks map[*lisp.LVal][]*lisp.LVal
+	storages     []*decStorage
+	arrays       []holderArray
+	emptyObjs    []*lisp.LVal
 	// literals holds each header a literal marker sealed; liveOps counts
 	// the liveness check's steps, for the tests' bound.
 	literals []*lisp.LVal
@@ -712,6 +716,15 @@ func (d *durableDecoder) stableFunction(depth int) (*lisp.LVal, error) {
 	f, err := d.value(depth + 1)
 	if err != nil {
 		return nil, err
+	}
+	if waiting, ok := d.closureMarks[f]; ok {
+		// f is a closure whose header closureValue has defined but not yet
+		// filled: this wrapper is inside the closure's own frames, as in a
+		// stable function that calls itself by a binding.  It cannot be
+		// copied yet, so closureValue fills it once the closure is complete.
+		cp := &lisp.LVal{}
+		d.closureMarks[f] = append(waiting, cp)
+		return cp, nil
 	}
 	marked := lisp.MarkStable(f)
 	if marked == nil {

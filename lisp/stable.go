@@ -212,21 +212,47 @@ func (env *LEnv) CallStable(fn *LVal, args ...*LVal) (*LVal, error) {
 	return env.CallValue(fn, args...)
 }
 
+// stableSaved is what a stable call hides of the expansions around it.
+type stableSaved struct {
+	expanding, dataExpand int
+}
+
 // enterStable turns the guard on for one stable call and returns what
 // exitStable needs to put back.  Only an expansion the stable call itself
 // starts may gensym (see builtinGensym), so an expansion around this call
-// does not count: the count starts again at zero.
-func (r *Runtime) enterStable() int {
+// does not count: both counts start again at zero.
+func (r *Runtime) enterStable() stableSaved {
 	r.stableDepth++
-	expanding := r.stableExpanding
-	r.stableExpanding = 0
-	return expanding
+	saved := stableSaved{r.stableExpanding, r.stableDataExpand}
+	r.stableExpanding, r.stableDataExpand = 0, 0
+	return saved
 }
 
 // exitStable ends the stable call enterStable began.
-func (r *Runtime) exitStable(expanding int) {
+func (r *Runtime) exitStable(saved stableSaved) {
 	r.stableDepth--
-	r.stableExpanding = expanding
+	r.stableExpanding, r.stableDataExpand = saved.expanding, saved.dataExpand
+}
+
+// enterDataExpansion marks a macroexpand builtin that the stable call's own
+// code runs, whose expansion is returned as data, so gensym may not name
+// its temporaries (builtinGensym).  A macroexpand a macro's expander runs
+// is not counted: its result is part of that macro's expansion, which is
+// code, as an ordinary expansion's is.  It reports whether it counted one,
+// for exitDataExpansion.
+func (r *Runtime) enterDataExpansion() bool {
+	if !r.InStable() || r.stableExpanding != 0 {
+		return false
+	}
+	r.stableDataExpand++
+	return true
+}
+
+// exitDataExpansion undoes enterDataExpansion.
+func (r *Runtime) exitDataExpansion(counted bool) {
+	if counted {
+		r.stableDataExpand--
+	}
 }
 
 // Marked callbacks of the core builtins.
@@ -356,11 +382,24 @@ func isImpureCall(rt *Runtime, val *LVal) bool {
 	if val.Str != CondImpureCall {
 		return false
 	}
-	if rt.stableDepth != 0 {
-		return true
+	return rt.stableDepth != 0 || isGuardImpureCall(val)
+}
+
+// isGuardImpureCall reports whether val is an impure-call the stable guard
+// raised (LEnv.ImpureCall marks its stack), not one a program wrote.
+func isGuardImpureCall(val *LVal) bool {
+	if !val.IsError() || val.Str != CondImpureCall {
+		return false
 	}
 	stack, ok := val.Native.(*CallStack)
 	return ok && stack != nil && stack.impure
+}
+
+// keepsIdentityWrapped reports whether the error val keeps its identity when
+// a host wraps it in a Go error (ErrorCondition, ConditionOf): a host fault
+// and a broken stable promise must reach the program as what they are.
+func keepsIdentityWrapped(val *LVal) bool {
+	return IsInternalPanic(val) || isGuardImpureCall(val)
 }
 
 // builtinStable is (stable f).

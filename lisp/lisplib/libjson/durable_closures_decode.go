@@ -37,6 +37,11 @@ func (*decFrame) TransientNative() {}
 func (d *durableDecoder) closureValue(depth int) (*lisp.LVal, error) {
 	h := &lisp.LVal{}
 	d.define(h)
+	if d.closureMarks == nil {
+		d.closureMarks = map[*lisp.LVal][]*lisp.LVal{}
+	}
+	d.closureMarks[h] = nil
+	defer delete(d.closureMarks, h)
 	s, err := d.rawString()
 	if err != nil {
 		return nil, err
@@ -67,6 +72,13 @@ func (d *durableDecoder) closureValue(depth int) (*lisp.LVal, error) {
 		return nil, d.errorf("closure: %v", (*lisp.ErrorVal)(f).ErrorMessage())
 	}
 	*h = *f
+	for _, cp := range d.closureMarks[h] {
+		m := lisp.MarkStable(h)
+		if m == nil {
+			return nil, d.errorf("%s wraps a %v, not a regular function", tagStable, h.Type)
+		}
+		*cp = *m //elps:mutates cp is the empty shell stableFunction built for this closure, and only its frames hold it
+	}
 	return h, nil
 }
 

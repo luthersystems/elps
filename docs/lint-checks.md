@@ -531,7 +531,11 @@ table the runtime uses, so the two cannot disagree.
 Changing a value the function made itself is refused too, so build values with
 the non-mutating forms (`assoc`, `dissoc`, `append`, a `let` binding). The
 marked function is found as `comparator-mutation` finds a comparator: an inline
-`lambda`, or a symbol naming a `defun` in the same file, one hop. Builtins of
+`lambda`, or a symbol naming a `defun` in the same file, one hop. Only code the
+function evaluates counts: a binding list, a formal, quoted data, or a call of
+a local function that shares a builtin's name, as `(flet ((trace (x) x))
+(trace doc))`, is not reported, and a call of a local named `stable` marks
+nothing. Builtins of
 other packages are not known here: a host classifies its own, and its linter
 can check them.
 
@@ -546,7 +550,8 @@ If the function reads a global that the program later changes, the reused
 answer is out of date, and nothing at run time notices. A global here is a
 name the file binds with a top-level `(set 'name ...)`; it counts as changed
 when the file `set!`s it anywhere, or `set`s it inside another form or a
-second time.
+second time. A `set!` of a local of the same name, such as a parameter,
+does not change the global.
 
 ```lisp
 (set 'rate 2)
@@ -558,8 +563,10 @@ second time.
 (defun price (x rate) (* x rate))
 ```
 
-The check is syntactic: a local that shadows the global with the same name is
-not told apart, except the marked function's own parameters.
+A local of the same name shadows the global and is not reported: a parameter,
+a `let` binding, or a nested `lambda`'s parameter. Neither is the name in
+quoted data, such as `'(rate cost)`, which is a symbol and not a read.
+
 ### `handler-order`
 
 **Flags a `handler-bind` binding written after a binding for one of its

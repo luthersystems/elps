@@ -105,3 +105,29 @@ func TestDurableUnmarkedNamedByStableGlobal(t *testing.T) {
 	assert.Contains(t, doc, "~#stable")
 	assert.True(t, lisp.IsStable(back), doc)
 }
+
+// A stable closure that calls itself through a binding of its own frame
+// saves the wrapper inside the closure it wraps.  The decoder reads that
+// inner wrapper while the closure's header is still empty, so it fills the
+// marked copy once the closure is complete (stableFunction, closureValue).
+// Mutual recursion takes the same path through a second closure.
+func TestDurableRecursiveStableClosure(t *testing.T) {
+	env := newTypedTestEnv(t)
+	for _, c := range []struct{ name, src, want string }{
+		{"self", `(let ((self ())) (set! self (stable (lambda (n) (if (= n 0) 0 (+ 1 (self (- n 1))))))) self)`, "4"},
+		{"mutual", `(let ((ev ()) (od ()))
+		   (set! ev (stable (lambda (n) (if (= n 0) true (od (- n 1))))))
+		   (set! od (stable (lambda (n) (if (= n 0) false (ev (- n 1))))))
+		   ev)`, "true"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := env.LoadString("test", c.src)
+			require.NoError(t, lisp.GoError(f))
+			doc, back := roundTrip(t, env, f, nil)
+			assert.True(t, lisp.IsStable(back), doc)
+			r, err := env.CallStable(back, lisp.Int(4))
+			require.NoError(t, err, doc)
+			assert.Equal(t, c.want, r.String())
+		})
+	}
+}

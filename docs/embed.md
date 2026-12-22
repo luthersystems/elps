@@ -690,11 +690,13 @@ case "put":
 ```
 
 `LEnv.ImpureCall` returns the guard's own error, so the catch forms let it
-through in the same way.
+through in the same way. The error keeps its condition when a host wraps it
+in a Go error, for example `env.Error(fmt.Errorf("filter: %w", err))` after a
+failed `CallStable`, so a wrapper cannot turn the refusal into a plain error.
 
-A durable codec does not save the mark. A stable closure that a host saves
-and restores comes back unmarked, and `CallStable` refuses it until the
-program marks it again.
+The durable JSON codec keeps the mark: a stable function saves inside a
+`~#stable` wrapper and loads marked (see `docs/internals/durable-json.md`).
+A function saved without the wrapper loads unmarked.
 
 ### Writing a Go macro
 

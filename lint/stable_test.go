@@ -83,3 +83,93 @@ func TestStableMutableGlobal_Nolint(t *testing.T) {
 (set 'f (stable (lambda (x) (* x rate)))) ; nolint:stable-mutable-global`)
 	assertNoDiags(t, diags)
 }
+
+// Binding lists, formals and local functions that share a builtin's name are
+// not calls of the builtin.  The check used to walk raw s-expressions and
+// reported all three as errors, which failed lint on correct code.
+func TestStableMutation_LocalNames(t *testing.T) {
+	diags := lintCheck(t, AnalyzerStableMutation, `(set 'f (stable (lambda (doc) (let* ((trace (get doc "trace")) (x 1)) (+ trace x)))))
+(set 'g (stable (lambda (doc) (let ((h (lambda (set x) (set x)))) (h doc 1)))))
+(set 'h (stable (lambda (doc) (flet ((trace (x) x)) (trace doc)))))
+(set 'i (stable (lambda (stable-sort) (stable-sort 1))))`)
+	assertNoDiags(t, diags)
+	// The builtin is still reported where it is not shadowed, including
+	// after the scope that shadowed it ends.
+	diags = lintCheck(t, AnalyzerStableMutation, `(set 'f (stable (lambda (doc) (flet ((trace (x) x)) (trace doc)) (trace doc))))`)
+	assert.Len(t, diags, 1)
+	assertHasDiag(t, diags, "trace writes")
+}
+
+// Quoted data and a nested lambda's parameter of the same name are not
+// reads of the global.
+func TestStableMutableGlobal_QuotedAndShadowed(t *testing.T) {
+	diags := lintCheck(t, AnalyzerStableMutableGlobal, `(set 'rate 2)
+(set! rate 3)
+(set 'i (stable (lambda (x) (member? x '(rate cost)))))
+(set 'j (stable (lambda (x) (equal? x (quote rate)))))
+(set 'k (stable (lambda (x) (map 'list (lambda (rate) (+ rate x)) '(1 2)))))
+(set 'l (stable (lambda (x) (let ((rate 1)) (+ rate x)))))`)
+	assertNoDiags(t, diags)
+	diags = lintCheck(t, AnalyzerStableMutableGlobal, `(set 'rate 2)
+(set! rate 3)
+(set 'm (stable (lambda (x) (let ((y 1)) (+ rate y x)))))`)
+	assert.Len(t, diags, 1)
+	assertDiagOnLine(t, diags, 3, "reads global rate")
+}
+
+// A let initializer and a flet function's body run in the scope around the
+// let or flet, so its own names do not shadow a call or read there.
+func TestStableOuterScopes(t *testing.T) {
+	diags := lintCheck(t, AnalyzerStableMutation, `(set 'f (stable (lambda (doc) (flet ((trace (x) (trace x))) (trace doc)))))`)
+	assert.Len(t, diags, 1)
+	assertHasDiag(t, diags, "trace writes")
+	diags = lintCheck(t, AnalyzerStableMutation, `(set 'f (stable (lambda (doc) (let ((trace 1) (y (trace doc))) y))))`)
+	assert.Len(t, diags, 1)
+	diags = lintCheck(t, AnalyzerStableMutableGlobal, `(set 'rate 2)
+(set! rate 3)
+(set 'm (stable (lambda (x) (let ((rate 1) (y rate)) (+ rate y x)))))`)
+	assert.Len(t, diags, 1)
+	assertDiagOnLine(t, diags, 3, "reads global rate")
+	// let* initializers do see the earlier names.
+	diags = lintCheck(t, AnalyzerStableMutableGlobal, `(set 'rate 2)
+(set! rate 3)
+(set 'm (stable (lambda (x) (let* ((rate 1) (y rate)) (+ rate y x)))))`)
+	assertNoDiags(t, diags)
+}
+
+// A set! of a local that shares the global's name does not change it.
+func TestStableMutableGlobal_LocalSetBang(t *testing.T) {
+	diags := lintCheck(t, AnalyzerStableMutableGlobal, `(set 'rate 2)
+(defun bump (rate) (set! rate 3) rate)
+(defun bump2 () (let ((rate 1)) (set! rate 3) rate))
+(set 'm (stable (lambda (x) (+ rate x))))`)
+	assertNoDiags(t, diags)
+}
+
+// A call of a local named stable marks nothing, so its lambda is not
+// checked.
+func TestStableMutation_LocalStable(t *testing.T) {
+	diags := lintCheck(t, AnalyzerStableMutation, `(defun f (xs) (let* ((stable (lambda (x) (set! x 1) x))) (map 'list stable xs)))
+(defun g (stable) (stable (lambda (x) (set! x 1) x)))`)
+	assertNoDiags(t, diags)
+}
+
+// An inline stable lambda sees the locals around the stable form, so a
+// parameter or let binding of the enclosing code shadows a builtin or a
+// global there.  A symbol the stable form marks that a local binds is the
+// local, not a defun of the same name.
+func TestStableEnclosingScope(t *testing.T) {
+	diags := lintCheck(t, AnalyzerStableMutableGlobal, `(set 'rate 2)
+(set! rate 3)
+(defun mk (rate) (stable (lambda (x) (* x rate))))`)
+	assertNoDiags(t, diags)
+	diags = lintCheck(t, AnalyzerStableMutation, `(defun mk () (let ((trace (lambda (x) x))) (stable (lambda (d) (trace d)))))
+(defun mk2 () (flet ((trace (x) x)) (stable (lambda (d) (trace d)))))
+(defun f (x) (set! x 1) x)
+(defun outer (f) (stable f))`)
+	assertNoDiags(t, diags)
+	// A defun named by the stable form does not see the form's locals.
+	diags = lintCheck(t, AnalyzerStableMutation, `(defun g (d) (trace d))
+(defun mk () (flet ((trace (x) x)) (stable g)))`)
+	assert.Len(t, diags, 1)
+}

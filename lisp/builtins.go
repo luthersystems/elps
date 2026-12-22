@@ -975,18 +975,34 @@ func builtinSet(env *LEnv, v *LVal) *LVal {
 	return env.GetGlobal(v.Cells[0])
 }
 
-// builtinGensym is (gensym).  It advances the runtime's symbol counter, so
-// a host that reused a stable answer instead of calling again would leave
-// the counter, and every later generated name, different from a run
-// without reuse: inside a stable call it is refused.  The exception is a
-// macro expanding inside the stable call.  A macro that makes a hygienic
-// temporary with gensym is ordinary, and refusing it made every stable
-// function that used one fail.  A name made there is a variable of the
-// expansion, which the program does not keep or compare; and every
-// endorser runs the same calls with the same reuse, so the counter still
-// agrees between them.
+// builtinGensym is (gensym).  It returns the next name from the runtime's
+// symbol counter.
+//
+// Inside a stable call the counter is off limits.  A host that reused a
+// stable answer instead of calling again would leave the counter, and every
+// later generated name, different from a run without reuse.  So a stable
+// function's own code may not call gensym: it raises impure-call.
+//
+// The exception is a macro expanding inside the stable call.  A macro that
+// makes a hygienic temporary with gensym is ordinary, and refusing it made
+// every stable function that used one fail.  The name still comes from the
+// runtime's counter, because only that counter keeps it apart from every
+// other expansion's name.  A count of the stable call's own was tried: it
+// repeated names across calls, so a closure one stable call built, run in
+// another, had its temporary shadowed by the other call's (a gen@0@1 in
+// both).  A name made this way is a variable of the expansion's code, which
+// the program does not keep, and every endorser runs the same calls with the
+// same reuse, so the counter still agrees between them.
+//
+// An expansion that macroexpand, macroexpand-1 or macroexpand-all start
+// is different: they return the expansion as data, so its names would be
+// part of the stable answer, and a reused answer would hold names a new
+// call does not give.  gensym is refused there (Runtime.stableDataExpand).
+// A macro that quotes a gensym name into its expansion, as
+// (quote <gensym>), makes the same leak; the lint checks do not catch it,
+// and docs/lang.md names it.
 func builtinGensym(env *LEnv, args *LVal) *LVal {
-	if r := env.Runtime; r.InStable() && r.stableExpanding == 0 {
+	if r := env.Runtime; r.InStable() && (r.stableExpanding == 0 || r.stableDataExpand != 0) {
 		return env.ImpureCall("lisp:gensym")
 	}
 	return env.GenSym()
@@ -997,6 +1013,7 @@ func builtinIdentity(env *LEnv, args *LVal) *LVal {
 }
 
 func builtinMacroExpand(env *LEnv, args *LVal) *LVal {
+	defer env.Runtime.exitDataExpansion(env.Runtime.enterDataExpansion())
 	form := args.Cells[0]
 	if form.Type != LSExpr {
 		return env.Errorf("first argument is not a list: %v", form.Type)
@@ -1040,6 +1057,7 @@ func builtinMacroExpand(env *LEnv, args *LVal) *LVal {
 }
 
 func builtinMacroExpand1(env *LEnv, args *LVal) *LVal {
+	defer env.Runtime.exitDataExpansion(env.Runtime.enterDataExpansion())
 	form := args.Cells[0]
 	if form.Type != LSExpr {
 		return env.Errorf("first argument is not a list: %v", form.Type)

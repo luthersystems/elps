@@ -615,6 +615,18 @@ These raise `impure-call`, and the builtin does not run:
 
 A macro used inside a stable function may call `gensym` while it expands,
 to name a temporary of its expansion. The code the expansion runs may not.
+The name comes from the runtime's counter, as it does anywhere, because only
+that keeps each expansion's names apart. So a stable call moves the counter,
+and a host that reuses an answer instead of calling again leaves later
+generated names different. They are temporaries the program does not keep,
+so the answer is the same.
+
+The exception is an expansion the program returns as data. `macroexpand`,
+`macroexpand-1` and `macroexpand-all` inside a stable call refuse a macro's
+`gensym` with `impure-call`, because the generated names would be part of
+the answer. A macro that quotes a generated name into its expansion, as
+`(quote <gensym>)`, makes the same kind of answer, and nothing refuses it:
+do not return such a name from a stable function.
 
 The rule is strict. A stable function may not mutate even a value it made
 itself. Use the copying form instead: `assoc` for `assoc!`, `append` for

@@ -1105,9 +1105,12 @@ func Error(err error) *LVal {
 // Unwrap chain), the caller has asked for a new classification, and gets one:
 // the result carries condition, the wrapper's full text as its message, and
 // err as its Go error, so errors.As still reaches the inner value. The one
-// exception is a wrapped internal panic: its marker is the non-forgeable
-// evidence of a host fault and must survive a host wrapper unchanged, so it
-// keeps its identity like a bare *ErrorVal.
+// exceptions are a wrapped internal panic and a wrapped impure-call the stable
+// guard raised: each marker is non-forgeable evidence (of a host fault, and of
+// a broken stable promise) and must survive a host wrapper unchanged, so each
+// keeps its identity like a bare *ErrorVal.  Otherwise a host builtin that
+// wraps a CallStable error would turn the refusal into a plain error that
+// ignore-errors swallows.
 //
 // Errors generated during expression evaluation typically have a call stack.
 // The LEnv.Error method captures that stack and is preferred during evaluation.
@@ -1116,7 +1119,7 @@ func ErrorCondition(condition string, err error) *LVal {
 		return (*LVal)(existing)
 	}
 	var wrapped *ErrorVal
-	if errors.As(err, &wrapped) && wrapped != nil && IsInternalPanic((*LVal)(wrapped)) {
+	if errors.As(err, &wrapped) && wrapped != nil && keepsIdentityWrapped((*LVal)(wrapped)) {
 		return (*LVal)(wrapped)
 	}
 	message := "<nil>"

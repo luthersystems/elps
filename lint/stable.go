@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/luthersystems/elps/astutil"
+	"github.com/luthersystems/elps/internal/codewalk"
 	"github.com/luthersystems/elps/lisp"
 )
 
@@ -44,16 +45,25 @@ var AnalyzerStableMutation = &Analyzer{
 	Run: func(pass *Pass) error {
 		run := newMutationRun(pass)
 		seen := make(map[*lisp.LVal]bool)
-		forEachStableBody(run, func(cb *callback) {
-			walkEvaluatedSExprs(cb.body, func(sexpr *lisp.LVal) {
-				if seen[sexpr] {
+		forEachStableBody(run, func(cb *callback, outer *lexScope) {
+			walkStableCode(cb, outer, func(n *codewalk.Node, local bool) {
+				// A special form names itself in Op; a call names its
+				// function in the head reference.  A name a local binding
+				// of the function shadows (a formal, a let or flet name)
+				// is not the builtin.
+				var name string
+				switch {
+				case n.Event == lisp.WalkForm && n.Op != "":
+					name = n.Op
+				case n.Event == lisp.WalkRef && n.Head && !local:
+					name = n.Node.Str
+				default:
 					return
 				}
-				seen[sexpr] = true
-				name := mutationHead(sexpr)
-				if name == "" || strings.Contains(name, ":") {
+				if seen[n.Node] || strings.Contains(unqualifiedLispName(name), ":") {
 					return
 				}
+				name = unqualifiedLispName(name)
 				e, ok := lisp.LangEffect(name)
 				what := e.String()
 				switch {
@@ -64,7 +74,8 @@ var AnalyzerStableMutation = &Analyzer{
 				case !ok || e.Stable():
 					return
 				}
-				src := SourceOf(sexpr)
+				seen[n.Node] = true
+				src := SourceOf(n.Node)
 				run.report(Diagnostic{
 					Message: fmt.Sprintf("%s %s, so a stable function may not call it", name, what),
 					Pos:     posFromSource(astutil.SourceLoc(src)),
@@ -90,10 +101,11 @@ var AnalyzerStableMutableGlobal = &Analyzer{
 		"later changes with set! (or with set, inside a function or a second time), " +
 		"the reused answer is out of date. Pass the value as an argument instead, so " +
 		"it is part of the cache key, or do not mark the function stable.\n\n" +
-		"A global is a name the file binds with a top-level (set 'name ...). The " +
-		"check is syntactic: a local of the same name that shadows the global is " +
-		"not told apart. The marked function is an inline lambda or a symbol naming " +
-		"a defun of the same file, one hop.",
+		"A global is a name the file binds with a top-level (set 'name ...). A local " +
+		"of the same name (a formal, a let binding, a nested lambda's parameter) " +
+		"shadows it and is not reported, nor is the name in quoted data. The marked " +
+		"function is an inline lambda or a symbol naming a defun of the same file, " +
+		"one hop.",
 	Run: func(pass *Pass) error {
 		changed := changedGlobals(pass.Exprs)
 		if len(changed) == 0 {
@@ -101,21 +113,21 @@ var AnalyzerStableMutableGlobal = &Analyzer{
 		}
 		run := newMutationRun(pass)
 		seen := make(map[*lisp.LVal]bool)
-		forEachStableBody(run, func(cb *callback) {
-			local := make(map[string]bool, len(cb.params))
-			for _, p := range cb.params {
-				local[p] = true
-			}
-			Walk(cb.body, func(node, _ *lisp.LVal, _ int) {
-				if node.Type != lisp.LSymbol || node.IsQuoted() || seen[node] {
+		forEachStableBody(run, func(cb *callback, outer *lexScope) {
+			walkStableCode(cb, outer, func(n *codewalk.Node, local bool) {
+				// Only an evaluated reference reads the global: quoted
+				// data is a symbol, not a read, and a local binding of
+				// the same name (a formal of a nested lambda, a let)
+				// shadows it.
+				if n.Event != lisp.WalkRef || local || n.Node.Type != lisp.LSymbol || seen[n.Node] {
 					return
 				}
-				name := unqualifiedLispName(node.Str)
-				if !changed[name] || local[name] {
+				name := unqualifiedLispName(n.Node.Str)
+				if !changed[name] {
 					return
 				}
-				seen[node] = true
-				src := SourceOf(node)
+				seen[n.Node] = true
+				src := SourceOf(n.Node)
 				run.report(Diagnostic{
 					Message: fmt.Sprintf("stable function reads global %s, which this file changes", name),
 					Pos:     posFromSource(astutil.SourceLoc(src)),
@@ -129,27 +141,133 @@ var AnalyzerStableMutableGlobal = &Analyzer{
 	},
 }
 
+// walkStableCode walks the code of the stable function cb (walkScoped),
+// with its parameters bound, inside outer: the scope an inline lambda is
+// written in, whose locals it can see, or nil for a defun.  The checks used to walk raw s-expressions,
+// which read a let* binding (trace (get doc "trace")) as a call of trace, a
+// formal named set as a call of set, and quoted data as reads.
+func walkStableCode(cb *callback, outer *lexScope, visit func(n *codewalk.Node, local bool)) {
+	walkScoped(cb.body, cb.params, outer, func(n *codewalk.Node, local bool, _ *lexScope) bool {
+		visit(n, local)
+		return true
+	})
+}
+
+// lexScope is one lexical scope of walkScoped: the names it binds and the
+// scope its code resolves names in after its own.
+type lexScope struct {
+	names  map[string]bool
+	parent *lexScope
+}
+
+// bound reports whether a local binding of sc or a scope it resolves in
+// shadows name.
+func (sc *lexScope) bound(name string) bool {
+	// As in LEnv.Get, a qualified name never resolves lexically.
+	if strings.IndexByte(name, ':') >= 0 {
+		return false
+	}
+	for ; sc != nil; sc = sc.parent {
+		if sc.names[name] {
+			return true
+		}
+	}
+	return false
+}
+
+// walkScoped walks forms with the source code walker, which skips quoted
+// data, formals and binding lists, and calls visit for each event that is
+// not about scopes, with whether a local binding shadows the event's
+// symbol, and the scope the event is in.  params are bound around the
+// forms, inside outer (nil for the top level).  visit's result skips a
+// WalkForm's arguments, as the walker's does.
+//
+// The walker leaves scopes to its caller: it reports where each opens
+// (WalkEnter), closes (WalkLeave) and what it binds (WalkBind).  A scope
+// marked Outer is code that runs in the scope around the one being built,
+// such as a let initializer or a flet function's body, which cannot see
+// the let's or flet's own names.  So each scope links to the one it
+// resolves in, as the analysis package's resolver does, and an Outer
+// scope skips the scope it is nested in.
+func walkScoped(forms []*lisp.LVal, params []string, outer *lexScope, visit func(n *codewalk.Node, local bool, sc *lexScope) bool) {
+	cur := &lexScope{names: map[string]bool{}, parent: outer}
+	for _, p := range params {
+		cur.names[p] = true
+	}
+	var saved []*lexScope
+	w := codewalk.Walker{Visit: func(n *codewalk.Node) bool {
+		switch n.Event {
+		case lisp.WalkEnter:
+			saved = append(saved, cur)
+			parent := cur
+			if n.Outer && cur.parent != nil {
+				parent = cur.parent
+			}
+			cur = &lexScope{names: map[string]bool{}, parent: parent}
+			return true
+		case lisp.WalkLeave:
+			if len(saved) > 0 {
+				cur = saved[len(saved)-1]
+				saved = saved[:len(saved)-1]
+			}
+			return true
+		case lisp.WalkBind:
+			if n.Node.Type == lisp.LSymbol {
+				cur.names[n.Node.Str] = true
+			}
+			return true
+		case lisp.WalkForm:
+			// A call is local when its head is: (stable f) with a formal
+			// named stable is not the builtin.
+			local := n.Op == "" && len(n.Node.Cells) > 0 && n.Node.Cells[0].Type == lisp.LSymbol && cur.bound(n.Node.Cells[0].Str)
+			return visit(n, local, cur)
+		case lisp.WalkRef, lisp.WalkSet, lisp.WalkDefine, lisp.WalkLiteral, lisp.WalkData:
+			// The other events go to visit, which decides which of them
+			// matter to the check.
+		}
+		visit(n, n.Node.Type == lisp.LSymbol && cur.bound(n.Node.Str), cur)
+		return true
+	}}
+	for _, form := range forms {
+		w.Walk(form)
+	}
+}
+
 // forEachStableBody calls fn with the function of each (stable f) form the
-// program evaluates, when f resolves to a body.
-func forEachStableBody(run *mutationRun, fn func(cb *callback)) {
-	walkEvaluatedSExprs(run.pass.Exprs, func(sexpr *lisp.LVal) {
-		if mutationHead(sexpr) != "stable" || len(sexpr.Cells) < 2 {
-			return
+// program evaluates, when f resolves to a body, with the scope an inline
+// lambda's body resolves names in.  A call of a local named stable, a
+// formal or a let binding, is not the builtin and marks nothing.  A symbol
+// f that a local binds is that local, not a defun of the same name, so it
+// is not resolved.  A defun's body sees no local of the stable form, so it
+// gets no outer scope.
+func forEachStableBody(run *mutationRun, fn func(cb *callback, outer *lexScope)) {
+	walkScoped(run.pass.Exprs, nil, nil, func(n *codewalk.Node, local bool, sc *lexScope) bool {
+		if n.Event != lisp.WalkForm || n.Op != "" || local || mutationHead(n.Node) != "stable" || len(n.Node.Cells) < 2 {
+			return true
 		}
-		if cb := run.resolveCallback(sexpr.Cells[1]); cb != nil {
-			fn(cb)
+		arg := n.Node.Cells[1]
+		var outer *lexScope
+		if arg.Type == lisp.LSymbol {
+			if sc.bound(arg.Str) {
+				return true
+			}
+		} else {
+			outer = sc
 		}
+		if cb := run.resolveCallback(arg); cb != nil {
+			fn(cb, outer)
+		}
+		return true
 	})
 }
 
 // changedGlobals returns the names the file binds with a top-level set and
 // also changes: with set! anywhere, or with set inside another form or a
-// second time at the top level.
+// second time at the top level.  A set! of a local of the same name, a
+// formal or a let binding, does not change the global.
 func changedGlobals(exprs []*lisp.LVal) map[string]bool {
 	defined := make(map[string]int)
-	top := make(map[*lisp.LVal]bool, len(exprs))
 	for _, e := range exprs {
-		top[e] = true
 		if mutationHead(e) == "set" {
 			if name := setTarget(e); name != "" {
 				defined[name]++
@@ -162,19 +280,18 @@ func changedGlobals(exprs []*lisp.LVal) map[string]bool {
 			changed[name] = true
 		}
 	}
-	walkEvaluatedSExprs(exprs, func(sexpr *lisp.LVal) {
-		switch mutationHead(sexpr) {
-		case "set!":
-			if len(sexpr.Cells) > 1 && sexpr.Cells[1].Type == lisp.LSymbol {
-				if name := unqualifiedLispName(sexpr.Cells[1].Str); defined[name] > 0 {
-					changed[name] = true
-				}
+	walkScoped(exprs, nil, nil, func(n *codewalk.Node, local bool, _ *lexScope) bool {
+		switch {
+		case n.Event == lisp.WalkSet && !local && n.Node.Type == lisp.LSymbol:
+			if name := unqualifiedLispName(n.Node.Str); defined[name] > 0 {
+				changed[name] = true
 			}
-		case "set":
-			if name := setTarget(sexpr); !top[sexpr] && defined[name] > 0 {
+		case n.Event == lisp.WalkForm && n.Op == "" && !local && n.Depth > 0 && mutationHead(n.Node) == "set":
+			if name := setTarget(n.Node); defined[name] > 0 {
 				changed[name] = true
 			}
 		}
+		return true
 	})
 	return changed
 }
