@@ -4,6 +4,7 @@ package perf
 
 import (
 	"path/filepath"
+	"slices"
 
 	"github.com/luthersystems/elps/astutil"
 	"github.com/luthersystems/elps/internal/codewalk"
@@ -23,6 +24,49 @@ type scanContext struct {
 // ScanFile performs Pass 1: a local scan of parsed expressions from a
 // single file, producing FunctionSummary values for each defun/defmacro.
 func ScanFile(exprs []*lisp.LVal, filename string, cfg *Config) []*FunctionSummary {
+	return scanFile(exprs, filename, cfg, newPackageTable())
+}
+
+// packageTable records what the files analyzed together say about packages.
+// It tells which package a bare name comes from. It is apart from the function
+// summaries because a file can set up a package and define no function.
+type packageTable struct {
+	// imports maps a package to the packages it uses.
+	imports map[string][]string
+	// exports holds the names each package exports.
+	exports map[definition]bool
+}
+
+func newPackageTable() *packageTable {
+	return &packageTable{imports: make(map[string][]string), exports: make(map[definition]bool)}
+}
+
+// add records a top-level package form of pkg.
+func (t *packageTable) add(pkg string, expr *lisp.LVal) {
+	if expr.Type != lisp.LSExpr || expr.IsQuoted() {
+		return
+	}
+	switch astutil.HeadSymbol(expr) {
+	case "use-package", "lisp:use-package":
+		for _, arg := range expr.Cells[1:] {
+			if name := astutil.PackageNameArg(arg); name != "" && !slices.Contains(t.imports[pkg], name) {
+				t.imports[pkg] = append(t.imports[pkg], name)
+			}
+		}
+	}
+	// An export inside a progn or let exports from the package too.
+	for _, form := range astutil.PackageForms([]*lisp.LVal{expr}) {
+		switch astutil.HeadSymbol(form) {
+		case "export", "lisp:export":
+			for _, name := range astutil.ExportNames(form.Cells[1:]) {
+				t.exports[definition{pkg: pkg, name: name}] = true
+			}
+		}
+	}
+}
+
+// scanFile is ScanFile, and adds the package forms of the file to packages.
+func scanFile(exprs []*lisp.LVal, filename string, cfg *Config, packages *packageTable) []*FunctionSummary {
 	ctx := &scanContext{
 		loopSet:           makeSet(cfg.LoopKeywords),
 		expensivePatterns: cfg.ExpensiveFunctions,
@@ -32,6 +76,7 @@ func ScanFile(exprs []*lisp.LVal, filename string, cfg *Config) []*FunctionSumma
 	}
 
 	var summaries []*FunctionSummary
+	pkg := lisp.DefaultUserPackage
 
 	visit := func(sexpr, _ *lisp.LVal, op string, _ int) bool {
 		if op == codewalk.OpQuasiquote {
@@ -57,9 +102,10 @@ func ScanFile(exprs []*lisp.LVal, filename string, cfg *Config) []*FunctionSumma
 		src := astutil.SourceOf(sexpr)
 
 		summary := &FunctionSummary{
-			Name:   funcName,
-			Source: astutil.SourceLoc(src),
-			File:   filename,
+			Name:    funcName,
+			Package: pkg,
+			Source:  astutil.SourceLoc(src),
+			File:    filename,
 		}
 		applySuppression(summary, parseSuppression(sexpr, cfg.SuppressionPrefix))
 
@@ -80,9 +126,25 @@ func ScanFile(exprs []*lisp.LVal, filename string, cfg *Config) []*FunctionSumma
 		return true
 	}
 	for _, expr := range exprs {
+		if name := inPackageName(expr); name != "" {
+			pkg = name
+		}
+		packages.add(pkg, expr)
 		codewalk.Syntax(expr, codewalk.SyntaxContext{Parent: nil, Depth: 0}, visit)
 	}
 	return summaries
+}
+
+// inPackageName returns the package a top-level in-package form selects, or
+// "" for any other form.
+func inPackageName(expr *lisp.LVal) string {
+	switch astutil.HeadSymbol(expr) {
+	case "in-package", "lisp:in-package":
+		if !expr.IsQuoted() && astutil.ArgCount(expr) >= 1 {
+			return astutil.PackageNameArg(expr.Cells[1])
+		}
+	}
+	return ""
 }
 
 // bodyScan holds loop context and the function summary.
@@ -131,17 +193,9 @@ func (s *bodyScanner) scanExpr(expr, _ *lisp.LVal, op string, _ int) bool {
 	if head == "" {
 		// Dynamic dispatch — can't resolve callee
 		if expr.Cells[0].Type == lisp.LSExpr {
-			summary.Calls = append(summary.Calls, CallEdge{
-				Caller:  caller,
-				Callee:  "<dynamic>",
-				Source:  astutil.SourceLoc(astutil.SourceOf(expr)),
-				Context: CallContext{LoopDepth: loopDepth, InLoop: loopDepth > 0},
-			})
+			s.addDynamicCall(astutil.SourceLoc(astutil.SourceOf(expr)))
 		}
-		// Still scan children
-		for _, child := range expr.Cells {
-			s.walk(child, loopDepth)
-		}
+		s.walkEvaluated(expr, loopDepth)
 		return false
 	}
 
@@ -151,10 +205,7 @@ func (s *bodyScanner) scanExpr(expr, _ *lisp.LVal, op string, _ int) bool {
 		if newDepth > summary.MaxLoopDepth {
 			summary.MaxLoopDepth = newDepth
 		}
-		// Scan children with increased loop depth
-		for _, child := range expr.Cells[1:] {
-			s.walk(child, newDepth)
-		}
+		s.walkEvaluated(expr, newDepth)
 		return false
 	}
 
@@ -171,25 +222,17 @@ func (s *bodyScanner) scanExpr(expr, _ *lisp.LVal, op string, _ int) bool {
 		return false
 	case codewalk.OpLambda:
 		// Lambda bodies execute inline (often as callbacks to map/foldl),
-		// so scan the body at the current loop depth. Skip formals (Cells[1]).
-		bodyStart := 2 // Cells[0]=head, Cells[1]=formals
-		if bodyStart < len(expr.Cells) {
-			for _, child := range expr.Cells[bodyStart:] {
-				s.walk(child, loopDepth)
-			}
-		}
+		// so scan the body at the current loop depth.
+		s.walkEvaluated(expr, loopDepth)
 		return false
 	}
 	if head == "funcall" || head == "apply" {
 		// Dynamic dispatch — callee is a runtime value.
-		summary.Calls = append(summary.Calls, CallEdge{
-			Caller:  caller,
-			Callee:  "<dynamic>",
-			Source:  callSource(expr),
-			Context: CallContext{LoopDepth: loopDepth, InLoop: loopDepth > 0},
-		})
-		// Scan arguments (skip head + function arg)
-		for _, child := range expr.Cells[2:] {
+		s.addDynamicCall(callSource(expr))
+		// Scan arguments (skip head + function arg). The form may have no
+		// function argument: an editor's server analyzes files while the
+		// author is still typing them.
+		for _, child := range expr.Cells[min(2, len(expr.Cells)):] {
 			s.walk(child, loopDepth)
 		}
 		return false
@@ -203,14 +246,11 @@ func (s *bodyScanner) scanExpr(expr, _ *lisp.LVal, op string, _ int) bool {
 			cost = override
 		}
 		if expensive {
-			cost += ctx.expensiveCost
+			cost = saturatingAdd(cost, ctx.expensiveCost)
 		}
 		// Apply loop amplification to local cost
-		amplifiedCost := cost
-		for range loopDepth {
-			amplifiedCost *= ctx.loopMultiplier
-		}
-		summary.LocalCost += amplifiedCost
+		amplifiedCost := amplify(cost, ctx.loopMultiplier, loopDepth)
+		summary.LocalCost = saturatingAdd(summary.LocalCost, amplifiedCost)
 
 		summary.Calls = append(summary.Calls, CallEdge{
 			Caller:      caller,
@@ -221,7 +261,27 @@ func (s *bodyScanner) scanExpr(expr, _ *lisp.LVal, op string, _ int) bool {
 		})
 	}
 
-	return true // raw children preserve the cost scan's structural-list quirks
+	s.walkEvaluated(expr, loopDepth)
+	return false
+}
+
+// walkEvaluated scans the children that form evaluates. It asks codewalk
+// which cells those are, because the cells of a binding list or a clause
+// list look like calls and are not (luthersystems/elps#1080).
+func (s *bodyScanner) walkEvaluated(form *lisp.LVal, loopDepth int) {
+	codewalk.EvaluatedChildren(form, func(child *lisp.LVal) {
+		s.walk(child, loopDepth)
+	})
+}
+
+// addDynamicCall records a call whose callee is a runtime value.
+func (s *bodyScanner) addDynamicCall(source *token.Location) {
+	s.summary.Calls = append(s.summary.Calls, CallEdge{
+		Caller:  s.caller,
+		Callee:  dynamicCallee,
+		Source:  source,
+		Context: CallContext{LoopDepth: s.loopDepth, InLoop: s.loopDepth > 0},
+	})
 }
 
 // isCallable preserves the standalone classification used by drift probes.

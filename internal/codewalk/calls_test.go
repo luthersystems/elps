@@ -67,3 +67,39 @@ func TestCallsAllocations(t *testing.T) {
 	}))
 	require.Equal(t, 202, formals)
 }
+
+// EvaluatedChildren repeats the policy that Calls applies while it recurses.
+// Walking it to the leaves must therefore reach the calls that Calls reports,
+// in the same order.
+func TestEvaluatedChildrenAgreesWithCalls(t *testing.T) {
+	const src = `
+(f (g) 'q '(quoted) (quasiquote (t (unquote (hole)))) ((lambda (x) (b x)) (a)))
+(let ((x (i1)) [y (i2)] (z)) (body)) (let* (x (y (i3))) (body2)) (let) (let ((((p)))))
+(flet ((h (a) (fb a))) (h 1)) (labels ([h (a &optional b) (lb a)]) (h 1)) (macrolet ((m (a) (mb a))) (m 1))
+(handler-bind ((condition (lambda (c) (hc c)))) (hb)) (cond ((t1) (r1)) [(t2) (r2)] (:else (r3)) x) (cond)
+(dotimes (i (n)) (db i)) (dotimes) (lambda (x) (l x)) (defun d (x) (dd x)) (defmacro dm (x) (dmb x))
+(match (v) ((list (T :f p) [n T2]) (m1)) (_ (m2))) (match) (thread-first (s) (t3 1) t4) (set 'x (sv)) (deftype ty (x) (tb x))`
+	exprs, err := rdparser.New(token.NewScanner("calls.lisp", strings.NewReader(src))).ParseProgram()
+	require.NoError(t, err)
+	var want, got []*lisp.LVal
+	codewalk.Calls(exprs, func(v *lisp.LVal) { want = append(want, v) }, nil)
+	var walk func(v *lisp.LVal)
+	walk = func(v *lisp.LVal) {
+		if v.Type != lisp.LSExpr || v.IsQuoted() || len(v.Cells) == 0 {
+			return
+		}
+		if op := codewalk.Operator(v); op == codewalk.OpQuote || op == codewalk.OpQuasiquote {
+			return
+		}
+		got = append(got, v)
+		codewalk.EvaluatedChildren(v, walk)
+	}
+	for _, expr := range exprs {
+		walk(expr)
+	}
+	require.NotEmpty(t, want)
+	require.Len(t, got, len(want))
+	for i := range want {
+		require.Same(t, want[i], got[i], "call %d: %v", i, want[i])
+	}
+}
