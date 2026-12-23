@@ -4574,6 +4574,40 @@ func TestUnusedNolint_MixedKnownUnknown(t *testing.T) {
 	assert.NotContains(t, diags[0].Message, "set-usage")
 }
 
+// An embedder's check that did not run is not a typo, and a directive that
+// names only such checks is not stale: the check had no chance to fire.
+func TestUnusedNolint_KnownAnalyzers(t *testing.T) {
+	mine := &Analyzer{Name: "mine", Run: func(*Pass) error { return nil }}
+	other := &Analyzer{Name: "other", Run: func(*Pass) error { return nil }}
+	const unused = "nolint directive does not suppress any diagnostic"
+	for _, tt := range []struct {
+		name      string
+		directive string
+		analyzers []*Analyzer
+		want      []string
+	}{
+		{"it did not run", "nolint:mine", append(DefaultAnalyzers(), other), nil},
+		{"it ran", "nolint:mine", append(DefaultAnalyzers(), mine, other), []string{unused}},
+		{"another named check ran", "nolint:mine,other", append(DefaultAnalyzers(), other), []string{unused}},
+		{"a typo beside it", "nolint:mine,typo", append(DefaultAnalyzers(), other),
+			[]string{"nolint directive references unknown analyzer(s): typo"}},
+		// A bare directive may have suppressed the check that did not run.
+		{"bare", "nolint", append(DefaultAnalyzers(), other), nil},
+		{"bare, all ran", "nolint", append(DefaultAnalyzers(), mine, other), []string{unused}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			l := &Linter{Analyzers: tt.analyzers, Known: []*Analyzer{mine, other}}
+			diags, err := l.LintFile([]byte("(+ 1 2) ; "+tt.directive), "test.lisp")
+			require.NoError(t, err)
+			var got []string
+			for _, d := range diags {
+				got = append(got, d.Message)
+			}
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
 func TestUnusedNolint_PartiallyUsed(t *testing.T) {
 	// Directive suppresses if-arity but also lists a non-existent check.
 	// The directive IS used (it suppresses if-arity), so no warning.

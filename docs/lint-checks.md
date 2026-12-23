@@ -1508,6 +1508,10 @@ A `; nolint:foo` comment that doesn't actually suppress any finding is dead
 code — it may reference a misspelled analyzer name, or the underlying issue
 may have been fixed. This check also detects unknown analyzer names.
 
+An embedder that adds its own analyzers sets `Linter.Known` to all of them.
+Otherwise, on a run with only some of them, a directive for one that did not
+run is reported as an unknown name.
+
 ```lisp
 ;; WARNING — no set-usage finding on this line
 (+ 1 2) ; nolint:set-usage

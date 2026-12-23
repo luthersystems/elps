@@ -3,6 +3,7 @@
 package lisp_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/luthersystems/elps/lisp"
@@ -114,7 +115,38 @@ func TestCheckClosureCurrentBindings(t *testing.T) {
 	require.NoError(t, lisp.GoError(env.LoadString("test", `(in-package 'other) (defun helper (a b) a) (in-package 'user)`)))
 	issues, err = env.CheckClosure(fn)
 	require.NoError(t, err)
-	assert.Equal(t, []lisp.ClosureIssue{{Name: "helper", Kind: lisp.ClosureArity, Args: 1, Message: "calls helper with 1 argument(s); helper takes 2"}}, issues)
+	assert.Equal(t, []lisp.ClosureIssue{{Name: "helper", Kind: lisp.ClosureArity, Use: lisp.ClosureCalls, Args: 1, Takes: "2", Message: "calls helper with 1 argument(s); helper takes 2"}}, issues)
+}
+
+// An embedder words a finding from the fields, so each one must hold what
+// the Message says.
+func TestCheckClosureFields(t *testing.T) {
+	t.Parallel()
+	env := newCowTestEnv(t)
+	require.NoError(t, lisp.GoError(env.LoadString("test", `(defun one-or-two (a &optional b) a) (set 'value 1)`)))
+	for _, tt := range []struct {
+		src  string
+		want lisp.ClosureIssue
+	}{
+		{`(lambda () (list missing))`, lisp.ClosureIssue{Name: "missing", Kind: lisp.ClosureUnbound, Use: lisp.ClosureReads}},
+		{`(lambda () (list (function missing)))`, lisp.ClosureIssue{Name: "missing", Kind: lisp.ClosureUnbound, Use: lisp.ClosureReads}},
+		{`(lambda () (missing 1))`, lisp.ClosureIssue{Name: "missing", Kind: lisp.ClosureUnbound, Use: lisp.ClosureCalls}},
+		{`(lambda () (set! missing 1))`, lisp.ClosureIssue{Name: "missing", Kind: lisp.ClosureUnbound, Use: lisp.ClosureSets}},
+		{`(lambda () (list _))`, lisp.ClosureIssue{Name: "_", Kind: lisp.ClosureUnbound, Use: lisp.ClosureReads}},
+		{`(lambda () (value 1 2))`, lisp.ClosureIssue{Name: "value", Kind: lisp.ClosureNotFunction, Use: lisp.ClosureCalls, Args: 2}},
+		{`(lambda () (one-or-two))`, lisp.ClosureIssue{Name: "one-or-two", Kind: lisp.ClosureArity, Use: lisp.ClosureCalls, Takes: "1 to 2"}},
+	} {
+		fn := env.LoadString("test", tt.src)
+		require.NoError(t, lisp.GoError(fn), tt.src)
+		issues, err := env.CheckClosure(fn)
+		require.NoError(t, err, tt.src)
+		require.Len(t, issues, 1, tt.src)
+		got := issues[0]
+		assert.True(t, strings.HasPrefix(got.Message, got.Use.String()+" "+got.Name), "%s: %s", tt.src, got.Message)
+		assert.Contains(t, got.Message, got.Takes, tt.src)
+		got.Message = ""
+		assert.Equal(t, tt.want, got, tt.src)
+	}
 }
 
 func TestCheckClosureRefuses(t *testing.T) {

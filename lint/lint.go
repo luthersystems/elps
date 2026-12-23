@@ -19,6 +19,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -321,7 +322,23 @@ func (d Diagnostic) String() string {
 
 // Linter runs a set of analyzers over source files.
 type Linter struct {
+	// Analyzers are the checks this linter runs.
 	Analyzers []*Analyzer
+
+	// Known are further checks that exist but may not run here. An embedder
+	// with checks of its own passes all of them, also on a run it narrowed
+	// to a few. DefaultAnalyzers are always known.
+	//
+	// unused-nolint needs them. Without them it cannot tell a "; nolint:"
+	// that names an embedder's check which did not run from one that names
+	// a check which does not exist, and reports both as a typo.
+	Known []*Analyzer
+}
+
+// known returns every check the linter knows of, whether or not it runs:
+// DefaultAnalyzers, l.Known and l.Analyzers. A check can appear twice.
+func (l *Linter) known() []*Analyzer {
+	return slices.Concat(DefaultAnalyzers(), l.Known, l.Analyzers)
 }
 
 // LintConfig configures the linter for a single run.
@@ -660,13 +677,11 @@ func (l *Linter) LintFileWithContext(source []byte, filename string, semantics *
 	all, nolintMap := filterSuppressed(all, exprs)
 
 	// Build set of all known analyzer names for unknown-analyzer detection.
-	// Use DefaultAnalyzers() plus l.Analyzers so that --checks filtering
-	// does not cause valid analyzer names to be flagged as unknown.
-	knownAnalyzers := make(map[string]bool)
-	for _, a := range DefaultAnalyzers() {
-		knownAnalyzers[a.Name] = true
-	}
-	for _, a := range l.Analyzers {
+	// Use every known analyzer, not only l.Analyzers, so that --checks
+	// filtering does not cause valid analyzer names to be flagged as unknown.
+	known := l.known()
+	knownAnalyzers := make(map[string]bool, len(known)+1)
+	for _, a := range known {
 		knownAnalyzers[a.Name] = true
 	}
 	// unused-nolint is synthetic (not a registered Analyzer) but valid in directives.
@@ -674,12 +689,7 @@ func (l *Linter) LintFileWithContext(source []byte, filename string, semantics *
 
 	// Build set of semantic-only analyzer names for conditional nolint handling.
 	semanticAnalyzers := make(map[string]bool)
-	for _, a := range DefaultAnalyzers() {
-		if a.Semantic {
-			semanticAnalyzers[a.Name] = true
-		}
-	}
-	for _, a := range l.Analyzers {
+	for _, a := range known {
 		if a.Semantic {
 			semanticAnalyzers[a.Name] = true
 		}
@@ -695,7 +705,7 @@ func (l *Linter) LintFileWithContext(source []byte, filename string, semantics *
 	}
 	enabledAnalyzers["unused-nolint"] = true
 	narrowedRun := false
-	for _, a := range DefaultAnalyzers() {
+	for _, a := range known {
 		if !enabledAnalyzers[a.Name] {
 			narrowedRun = true
 			break

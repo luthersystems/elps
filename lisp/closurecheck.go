@@ -29,18 +29,54 @@ const (
 	ClosureArity
 )
 
+// ClosureUse is how the code uses the global a ClosureIssue names.
+type ClosureUse uint8
+
+// The values of ClosureUse.
+const (
+	// ClosureReads is a read of the value, or (function NAME).
+	ClosureReads ClosureUse = iota + 1
+	// ClosureCalls is a call.
+	ClosureCalls
+	// ClosureSets is an assignment with set!.
+	ClosureSets
+)
+
+// String returns the verb a ClosureIssue's Message starts with: "reads",
+// "calls" or "sets".
+func (u ClosureUse) String() string {
+	switch u {
+	case ClosureReads:
+		return "reads"
+	case ClosureCalls:
+		return "calls"
+	case ClosureSets:
+		return "sets"
+	}
+	return "uses"
+}
+
 // ClosureIssue is one finding of LEnv.CheckClosure.
+//
+// Message is for people.  The other fields carry the same facts, so that an
+// embedder which words the finding its own way does not have to take the
+// Message apart, which breaks silently when its wording changes.
 type ClosureIssue struct {
 	// Name is the symbol as the code spells it.
 	Name string
 	// Message says what is wrong, for example "calls f with 3
 	// argument(s); f takes 1 to 2".
 	Message string
+	// Takes words the argument counts the formals accept, for example "2"
+	// or "1 to 2", for ClosureArity, else "".
+	Takes string
 	// Args is the number of arguments the call passes, for ClosureArity
 	// and ClosureNotFunction, else 0.
 	Args int
 	// Kind is the kind of finding.
 	Kind ClosureIssueKind
+	// Use is how the code uses Name.
+	Use ClosureUse
 }
 
 // CheckClosure checks the code of fn, a function value built by lambda,
@@ -234,11 +270,11 @@ func (c *closureCheck) visit(n *WalkNode) bool {
 		if blankName(n.Node.Str) {
 			// _ binds nothing, so the evaluator refuses every read of it,
 			// whatever binds or defines _ around it (see errBlankRead).
-			verb := "reads"
+			use := ClosureReads
 			if n.Head && c.call != nil {
-				verb, c.call = "calls", nil
+				use, c.call = ClosureCalls, nil
 			}
-			c.find(ClosureIssue{Kind: ClosureUnbound, Name: n.Node.Str, Message: verb + " " + n.Node.Str + ", and _ binds nothing"})
+			c.find(ClosureIssue{Kind: ClosureUnbound, Use: use, Name: n.Node.Str, Message: use.String() + " " + n.Node.Str + ", and _ binds nothing"})
 			return true
 		}
 		if n.Bound || c.local(n.Node.Str) {
@@ -247,7 +283,7 @@ func (c *closureCheck) visit(n *WalkNode) bool {
 		v := c.global(n.Node.Str)
 		if !n.Head || c.call == nil {
 			if v == nil {
-				c.find(ClosureIssue{Kind: ClosureUnbound, Name: n.Node.Str, Message: "reads " + n.Node.Str + ", which is not defined"})
+				c.unbound(ClosureReads, n.Node.Str)
 			}
 			return true
 		}
@@ -255,9 +291,9 @@ func (c *closureCheck) visit(n *WalkNode) bool {
 		c.call = nil
 		switch {
 		case v == nil:
-			c.find(ClosureIssue{Kind: ClosureUnbound, Name: n.Node.Str, Message: "calls " + n.Node.Str + ", which is not defined"})
+			c.unbound(ClosureCalls, n.Node.Str)
 		case v.Type != LFun:
-			c.find(ClosureIssue{Kind: ClosureNotFunction, Name: n.Node.Str, Args: args,
+			c.find(ClosureIssue{Kind: ClosureNotFunction, Use: ClosureCalls, Name: n.Node.Str, Args: args,
 				Message: fmt.Sprintf("calls %s, which is bound to a value of type %v, not a function", n.Node.Str, v.Type)})
 		default:
 			c.arity(n.Node.Str, v, args)
@@ -270,11 +306,16 @@ func (c *closureCheck) visit(n *WalkNode) bool {
 	case WalkSet:
 		// (set! _ v) discards v (see LEnv.update), so _ needs no binding.
 		if n.Node.Str != lambdalist.Blank && !n.Bound && !c.local(n.Node.Str) && c.global(n.Node.Str) == nil {
-			c.find(ClosureIssue{Kind: ClosureUnbound, Name: n.Node.Str, Message: "sets " + n.Node.Str + ", which is not defined"})
+			c.unbound(ClosureSets, n.Node.Str)
 		}
 	case WalkBind, WalkDefine, WalkLiteral, WalkData, WalkEnter, WalkLeave, walkEnd, walkFormalsOccurrence:
 	}
 	return true
+}
+
+// unbound reports a use of the global name, which no binding defines.
+func (c *closureCheck) unbound(use ClosureUse, name string) {
+	c.find(ClosureIssue{Kind: ClosureUnbound, Use: use, Name: name, Message: use.String() + " " + name + ", which is not defined"})
 }
 
 // arity reports a call of fn with n arguments that fn's formals refuse.
@@ -283,8 +324,9 @@ func (c *closureCheck) arity(name string, fn *LVal, n int) {
 	if !ok || r.accepts(n) {
 		return
 	}
-	c.find(ClosureIssue{Kind: ClosureArity, Name: name, Args: n,
-		Message: fmt.Sprintf("calls %s with %d argument(s); %s takes %s", name, n, name, r)})
+	takes := r.String()
+	c.find(ClosureIssue{Kind: ClosureArity, Use: ClosureCalls, Name: name, Args: n, Takes: takes,
+		Message: fmt.Sprintf("calls %s with %d argument(s); %s takes %s", name, n, name, takes)})
 }
 
 // arityRule is the argument counts a function's formals accept: at least

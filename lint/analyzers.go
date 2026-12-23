@@ -1911,6 +1911,15 @@ func relatedFromSource(loc *token.Location, message string) []RelatedInformation
 	}}
 }
 
+// UndefinedSymbolMessage returns the message AnalyzerUndefinedSymbol reports
+// for name.  A tool that knows the names it is looking for compares a
+// diagnostic with it, so the wording lives here only.  The name is not a
+// field of Diagnostic because that makes every finding of every check
+// larger.
+func UndefinedSymbolMessage(name string) string {
+	return "undefined symbol: " + name
+}
+
 // AnalyzerUndefinedSymbol reports symbols that could not be resolved in any
 // enclosing scope. Requires semantic analysis (pass.Semantics != nil).
 var AnalyzerUndefinedSymbol = &Analyzer{
@@ -1946,7 +1955,7 @@ var AnalyzerUndefinedSymbol = &Analyzer{
 			}
 			pass.Report(Diagnostic{
 				Severity: sev,
-				Message:  "undefined symbol: " + u.Name,
+				Message:  UndefinedSymbolMessage(u.Name),
 				Pos:      posFromSource(u.Source),
 				EndPos:   endPosFromNode(u.Node),
 				Notes:    notes,

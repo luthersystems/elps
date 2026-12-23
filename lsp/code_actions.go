@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/luthersystems/elps/analysis"
+	"github.com/luthersystems/elps/lint"
 	"github.com/tliron/glsp"
 	protocol "github.com/tliron/glsp/protocol_3_16"
 )
@@ -76,7 +77,7 @@ func (s *Server) textDocumentCodeAction(_ *glsp.Context, params *protocol.CodeAc
 			switch analyzerName {
 			case "undefined-symbol":
 				actions = append(actions,
-					fixUndefinedSymbol(params.TextDocument.URI, diag, content, cfg)...)
+					fixUndefinedSymbol(params.TextDocument.URI, diag, referenceAction{res: docAnalysis, content: content, cfg: cfg})...)
 			case "unused-variable", "unused-function":
 				// Offer nolint suppression for unused warnings.
 				actions = append(actions,
@@ -104,19 +105,23 @@ func (s *Server) textDocumentCodeAction(_ *glsp.Context, params *protocol.CodeAc
 	return actions, nil
 }
 
-// fixUndefinedSymbol creates code actions to add use-package for an undefined symbol.
-func fixUndefinedSymbol(uri string, diag protocol.Diagnostic, content string, cfg *analysis.Config) []protocol.CodeAction {
-	if cfg == nil {
+// fixUndefinedSymbol creates code actions to add use-package for the
+// undefined symbol diag reports.  It is the unresolved name whose message is
+// the diagnostic's: the wording is lint's to choose, so this never takes the
+// message apart.  Position does not identify the name, because names from a
+// macro expansion can share one, hold that of the macro's file, or have none.
+//
+// A diagnostic whose symbol an edit removed finds nothing, and needs no fix.
+func fixUndefinedSymbol(uri string, diag protocol.Diagnostic, opts referenceAction) []protocol.CodeAction {
+	if opts.res == nil || opts.cfg == nil {
 		return nil
 	}
-	// Extract the symbol name from the diagnostic message.
-	// Messages look like: "undefined symbol: foo"
-	symName := extractSymbolFromMessage(diag.Message)
-	if symName == "" {
-		return nil
+	for _, ref := range opts.res.Unresolved {
+		if lint.UndefinedSymbolMessage(ref.Name) == diag.Message {
+			return usePackageActions(uri, diag.Range, packageAction{symName: ref.Name, content: opts.content, cfg: opts.cfg, diag: &diag})
+		}
 	}
-
-	return usePackageActions(uri, diag.Range, packageAction{symName: symName, content: content, cfg: cfg, diag: &diag})
+	return nil
 }
 
 // referenceAction holds reference analysis and source configuration.
@@ -320,23 +325,6 @@ func usePackageInsertPosition(content string) protocol.Position {
 	}
 	// Insert at the very beginning.
 	return protocol.Position{Line: 0, Character: 0}
-}
-
-// extractSymbolFromMessage extracts the symbol name from a lint message.
-// Expected formats: "undefined symbol: foo", "undefined symbol: foo (did you mean ...)"
-// extractSymbolFromMessage extracts the symbol name from a lint message.
-// Expected formats: "undefined symbol: foo", "undefined symbol: foo (did you mean ...)"
-func extractSymbolFromMessage(msg string) string {
-	const prefix = "undefined symbol: "
-	_, after, found := strings.Cut(msg, prefix)
-	if !found {
-		return ""
-	}
-	// Trim any parenthetical suffix.
-	if rest, _, ok := strings.Cut(after, " ("); ok {
-		return strings.TrimSpace(rest)
-	}
-	return strings.TrimSpace(after)
 }
 
 // slicesContains checks if a string slice contains a value.

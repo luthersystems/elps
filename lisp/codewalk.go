@@ -1624,8 +1624,8 @@ func (env *LEnv) macroExpandAll(form *LVal, lower bool) *LVal {
 // resolveSpecialOp reports the form head is bound to in env, by what the
 // binding is rather than how head is spelled.  The builtin special
 // operators and definition macros are recognized by the identity their
-// registration gave them (FID and package), so an alias or a qualified
-// spelling resolves the same way.  Any other special operator -- one an
+// registration gave them (registeredFunName and package), so an alias or a
+// qualified spelling resolves the same way.  Any other special operator -- one an
 // embedder registered, in any package -- is reported under its
 // package-qualified name, which has no kind, so the walker treats its
 // form as opaque.
@@ -1641,13 +1641,13 @@ func (env *LEnv) specialOpOf(v *LVal) (string, bool) {
 	lang := v.Package() == env.Runtime.Registry.Lang
 	switch v.FunType {
 	case LFunSpecialOp:
-		name := registeredName(v.FID(), "<special-op ``")
+		name := registeredFunName(v)
 		if lang && specialFormKind(name) != kindNone {
 			return name, true
 		}
 		return v.Package() + ":" + name, true // no kind: opaque
 	case LFunMacro:
-		if name := registeredName(v.FID(), "<builtin-macro ``"); lang && (specialFormKind(name) == kindDefun || specialFormKind(name) == kindDefmacro) {
+		if name := registeredFunName(v); lang && (specialFormKind(name) == kindDefun || specialFormKind(name) == kindDefmacro) {
 			return name, true
 		}
 	default:
@@ -1655,14 +1655,21 @@ func (env *LEnv) specialOpOf(v *LVal) (string, bool) {
 	return "", false
 }
 
-// registeredName extracts NAME from a registration FID "<kind “NAME”>".
-func registeredName(fid, prefix string) string {
-	name, ok := strings.CutPrefix(fid, prefix)
-	if !ok {
+// registeredFunName returns the name fn was registered under, or "" when
+// registration did not build fn.  It reads the registration record and not
+// the FID: a FID is an opaque id, any text a host chooses for a function it
+// builds itself, so its spelling proves nothing about where fn came from.
+//
+// PackageRegistry.RegisteredBuiltinName is the exported form.  It also
+// refuses a builtin that a later registration of the same name replaced.
+// The walker wants that builtin's name too, because a binding that still
+// holds it still runs it.
+func registeredFunName(fn *LVal) string {
+	fd := fn.funData()
+	if fd == nil || fd.reg == nil {
 		return ""
 	}
-	name, _ = strings.CutSuffix(name, "''>")
-	return name
+	return fd.reg.Str
 }
 
 // expandOnce expands form once if its head is a macro in env.
