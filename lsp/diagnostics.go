@@ -293,6 +293,9 @@ func diagnosticData(d lint.Diagnostic) map[string]any {
 	data := map[string]any{
 		"analyzer": d.Analyzer,
 	}
+	if d.Symbol != "" {
+		data["symbol"] = d.Symbol
+	}
 	if len(d.Notes) > 0 {
 		data["notes"] = d.Notes
 	}

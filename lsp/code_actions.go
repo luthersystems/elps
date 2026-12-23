@@ -76,7 +76,7 @@ func (s *Server) textDocumentCodeAction(_ *glsp.Context, params *protocol.CodeAc
 			switch analyzerName {
 			case "undefined-symbol":
 				actions = append(actions,
-					fixUndefinedSymbol(params.TextDocument.URI, diag, content, cfg)...)
+					fixUndefinedSymbol(params.TextDocument.URI, packageAction{symName: diagnosticSymbol(cachedDiags, diag), content: content, cfg: cfg, diag: &diag})...)
 			case "unused-variable", "unused-function":
 				// Offer nolint suppression for unused warnings.
 				actions = append(actions,
@@ -104,19 +104,13 @@ func (s *Server) textDocumentCodeAction(_ *glsp.Context, params *protocol.CodeAc
 	return actions, nil
 }
 
-// fixUndefinedSymbol creates code actions to add use-package for an undefined symbol.
-func fixUndefinedSymbol(uri string, diag protocol.Diagnostic, content string, cfg *analysis.Config) []protocol.CodeAction {
-	if cfg == nil {
+// fixUndefinedSymbol creates code actions to add use-package for the
+// undefined symbol opts.symName, which opts.diag reports.
+func fixUndefinedSymbol(uri string, opts packageAction) []protocol.CodeAction {
+	if opts.cfg == nil || opts.symName == "" {
 		return nil
 	}
-	// Extract the symbol name from the diagnostic message.
-	// Messages look like: "undefined symbol: foo"
-	symName := extractSymbolFromMessage(diag.Message)
-	if symName == "" {
-		return nil
-	}
-
-	return usePackageActions(uri, diag.Range, packageAction{symName: symName, content: content, cfg: cfg, diag: &diag})
+	return usePackageActions(uri, opts.diag.Range, opts)
 }
 
 // referenceAction holds reference analysis and source configuration.
@@ -243,30 +237,54 @@ func diagnosticCodeString(code *protocol.IntegerOrString) string {
 }
 
 func diagnosticDataAnalyzer(data any) string {
-	m, ok := data.(map[string]any)
-	if !ok {
-		return ""
-	}
-	v, ok := m["analyzer"]
-	if !ok {
-		return ""
-	}
-	s, _ := v.(string)
+	return diagnosticDataString(data, "analyzer")
+}
+
+// diagnosticDataString returns the string diagnosticData stored under key,
+// or "".
+func diagnosticDataString(data any, key string) string {
+	m, _ := data.(map[string]any)
+	s, _ := m[key].(string)
 	return s
+}
+
+// diagnosticSymbol returns the name diag is about (lint.Diagnostic.Symbol),
+// or "". The client normally sends back the data the server published with
+// the diagnostic. A client without data support (it is optional in LSP)
+// drops it, so the published diagnostic is the fallback.
+//
+// "" costs the user nothing they can see: unresolvedRefActions offers the
+// same use-package for each unresolved name in the requested range.
+func diagnosticSymbol(cached []protocol.Diagnostic, diag protocol.Diagnostic) string {
+	if name := diagnosticDataString(diag.Data, "symbol"); name != "" {
+		return name
+	}
+	if c := lookupCachedDiagnostic(cached, diag); c != nil {
+		return diagnosticDataString(c.Data, "symbol")
+	}
+	return ""
 }
 
 // lookupCachedAnalyzerName finds a matching diagnostic in the cached list
 // and returns its Code as a string. This works around the glsp bug where
 // Code.Value is lost during JSON round-trip.
 func lookupCachedAnalyzerName(cached []protocol.Diagnostic, diag protocol.Diagnostic) string {
-	for _, c := range cached {
-		if c.Range.Start.Line == diag.Range.Start.Line &&
-			c.Range.Start.Character == diag.Range.Start.Character &&
-			c.Message == diag.Message {
-			return diagnosticCodeString(c.Code)
-		}
+	if c := lookupCachedDiagnostic(cached, diag); c != nil {
+		return diagnosticCodeString(c.Code)
 	}
 	return ""
+}
+
+// lookupCachedDiagnostic returns the published diagnostic with diag's start
+// and message, or nil.
+func lookupCachedDiagnostic(cached []protocol.Diagnostic, diag protocol.Diagnostic) *protocol.Diagnostic {
+	for i := range cached {
+		c := &cached[i]
+		if c.Range.Start == diag.Range.Start && c.Message == diag.Message {
+			return c
+		}
+	}
+	return nil
 }
 
 // suppressLintAction creates a code action that adds a ; nolint:analyzer-name
@@ -320,23 +338,6 @@ func usePackageInsertPosition(content string) protocol.Position {
 	}
 	// Insert at the very beginning.
 	return protocol.Position{Line: 0, Character: 0}
-}
-
-// extractSymbolFromMessage extracts the symbol name from a lint message.
-// Expected formats: "undefined symbol: foo", "undefined symbol: foo (did you mean ...)"
-// extractSymbolFromMessage extracts the symbol name from a lint message.
-// Expected formats: "undefined symbol: foo", "undefined symbol: foo (did you mean ...)"
-func extractSymbolFromMessage(msg string) string {
-	const prefix = "undefined symbol: "
-	_, after, found := strings.Cut(msg, prefix)
-	if !found {
-		return ""
-	}
-	// Trim any parenthetical suffix.
-	if rest, _, ok := strings.Cut(after, " ("); ok {
-		return strings.TrimSpace(rest)
-	}
-	return strings.TrimSpace(after)
 }
 
 // slicesContains checks if a string slice contains a value.

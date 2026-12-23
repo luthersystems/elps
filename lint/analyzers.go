@@ -1947,6 +1947,7 @@ var AnalyzerUndefinedSymbol = &Analyzer{
 			pass.Report(Diagnostic{
 				Severity: sev,
 				Message:  "undefined symbol: " + u.Name,
+				Symbol:   u.Name,
 				Pos:      posFromSource(u.Source),
 				EndPos:   endPosFromNode(u.Node),
 				Notes:    notes,

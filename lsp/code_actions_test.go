@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/luthersystems/elps/analysis"
+	"github.com/luthersystems/elps/lint"
 	"github.com/luthersystems/elps/parser/token"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -137,6 +138,7 @@ func TestCodeActionFixUndefinedSymbol(t *testing.T) {
 		Source:   strPtr("elps-lint"),
 		Code:     &protocol.IntegerOrString{Value: "undefined-symbol"},
 		Message:  "undefined symbol: join",
+		Data:     map[string]any{"analyzer": "undefined-symbol", "symbol": "join"},
 	}
 
 	result, err := s.textDocumentCodeAction(mockContext(), &protocol.CodeActionParams{
@@ -236,21 +238,27 @@ func TestCodeActionOnlyFilter(t *testing.T) {
 	assert.Nil(t, result)
 }
 
-func TestExtractSymbolFromMessage(t *testing.T) {
-	tests := []struct {
-		msg  string
-		want string
-	}{
-		{"undefined symbol: foo", "foo"},
-		{"undefined symbol: bar (did you mean baz?)", "bar"},
-		{"some other error", ""},
-		{"undefined symbol: my-func", "my-func"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.msg, func(t *testing.T) {
-			assert.Equal(t, tt.want, extractSymbolFromMessage(tt.msg))
-		})
-	}
+// The symbol comes from the data the server published: what the client sent
+// back, or the published diagnostic when the client dropped it.  The message
+// never decides it.
+func TestDiagnosticSymbol(t *testing.T) {
+	published := convertLintDiagnostic(lint.Diagnostic{
+		Pos:      lint.Position{Line: 1, Col: 2},
+		Message:  "no such name",
+		Analyzer: "undefined-symbol",
+		Symbol:   "join",
+	})
+	cached := []protocol.Diagnostic{published}
+	assert.Equal(t, "join", diagnosticSymbol(nil, published))
+
+	dropped := published
+	dropped.Data = nil
+	assert.Equal(t, "join", diagnosticSymbol(cached, dropped))
+	assert.Empty(t, diagnosticSymbol(nil, dropped))
+
+	moved := dropped
+	moved.Range.Start.Line = 7
+	assert.Empty(t, diagnosticSymbol(cached, moved))
 }
 
 func TestUsePackageInsertPosition(t *testing.T) {

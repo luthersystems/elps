@@ -395,7 +395,7 @@ func TestDurableSharingCheckKeptCode(t *testing.T) {
 	for _, fn := range []*lisp.LVal{s.Closures[0].Closure, back} {
 		issues, lerr := env.CheckClosure(fn)
 		require.NoError(t, lerr)
-		assert.Equal(t, []lisp.ClosureIssue{{Name: "helper", Kind: lisp.ClosureArity, Args: 1, Message: "calls helper with 1 argument(s); helper takes 2"}}, issues)
+		assert.Equal(t, []lisp.ClosureIssue{{Name: "helper", Kind: lisp.ClosureArity, Use: lisp.ClosureCalls, Args: 1, Takes: "2", Message: "calls helper with 1 argument(s); helper takes 2"}}, issues)
 	}
 }
 
