@@ -186,6 +186,29 @@ func NewBreakpointStore() *BreakpointStore {
 	}
 }
 
+// save returns a function that restores the breakpoints and the exception mode
+// as they are now. It copies each breakpoint, because Set changes one in place.
+// Hit counts start again: the program updates them without the lock, so they
+// cannot be read here.
+func (s *BreakpointStore) save() func() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	mode := s.exceptionBreak
+	saved := make(map[string]*Breakpoint, len(s.byKey))
+	for key, bp := range s.byKey {
+		saved[key] = &Breakpoint{
+			ID: bp.ID, File: bp.File, Line: bp.Line, Enabled: bp.Enabled,
+			Condition: bp.Condition, HitCondition: bp.HitCondition, LogMessage: bp.LogMessage,
+			parsedHitOp: bp.parsedHitOp, parsedHitVal: bp.parsedHitVal,
+		}
+	}
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.byKey, s.exceptionBreak = saved, mode
+	}
+}
+
 // Set adds or replaces a breakpoint at the given file:line. Returns the
 // breakpoint with its assigned ID.
 func (s *BreakpointStore) Set(file string, line int, condition string) *Breakpoint {

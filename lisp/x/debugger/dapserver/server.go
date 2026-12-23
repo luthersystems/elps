@@ -60,6 +60,7 @@ func (s *Server) ServeConn(conn io.ReadWriteCloser) error {
 	// Register event callback so the engine notifies us of state changes.
 	s.engine.Breakpoints() // ensure initialized
 	handler := newHandler(s, s.engine)
+	defer handler.dropBreakpoints()
 
 	for {
 		select {
@@ -154,6 +155,7 @@ func (s *Server) ServeStdio(r io.Reader, w io.Writer) error {
 	s.mu.Unlock()
 
 	handler := newHandler(s, s.engine)
+	defer handler.dropBreakpoints()
 
 	for {
 		select {
