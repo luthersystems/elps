@@ -571,6 +571,55 @@ A local of the same name shadows the global and is not reported: a parameter,
 a `let` binding, or a nested `lambda`'s parameter. Neither is the name in
 quoted data, such as `'(rate cost)`, which is a symbol and not a read.
 
+### `ignored-result`
+
+**Warns when the result of a pure builtin is thrown away.** (Severity:
+warning)
+
+`assoc`, `append`, `concat`, `get`, `+` and the like change nothing. They
+return a new value, so a call whose value nobody reads does nothing. The usual
+cause is writing the copying form where the mutating one was meant, and nothing
+fails at run time.
+
+```lisp
+;; BAD: assoc returns a new map, and m is returned unchanged
+(defun tag (m)
+  (assoc m "seen" true)
+  m)
+
+;; GOOD: return the new map
+(defun tag (m)
+  (assoc m "seen" true))
+```
+
+The check reads which builtins are pure from `lisp.LangEffect`, the table
+`stable` uses. It looks at each form of a `defun`, `lambda`, `let`, `progn`,
+`when`, `unless`, `if`, `cond`, `while` or `dotimes` body whose value is not
+returned, and follows an `if` or `when` whose own value is not used.
+
+It does not report:
+
+- `map`, `foldl`, `funcall` and others that run a function they are given,
+  because that function may have effects
+- `(list (f) (g))`, where the calls inside are the point
+- `to-int`, `to-float`, `to-string` and `to-bytes`, which programs call for
+  the error a bad value raises
+- anything inside `ignore-errors`, `try` or `handler-bind`, for the same reason
+- a name the program defines itself, takes as a method parameter, or imports
+  with `use-package`. Without `--workspace` the linter sees only the file and
+  the standard library, so it may report a call of a function that another
+  file defines under a builtin's name
+- code in a `benchmark`, which computes values only to time them
+- top-level forms, whose value a REPL shows
+- builtins of packages other than `lisp`, whose classes the linter does not
+  know
+
+When an argument is itself a call, as in `(not (save! m))`, that call still
+runs. The message then says that only the calls inside can do anything.
+
+If you call `nth` or `aref` only for its error, add
+`; nolint:ignored-result` on that line.
+
 ### `handler-order`
 
 **Flags a `handler-bind` binding written after a binding for one of its
