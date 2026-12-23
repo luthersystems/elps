@@ -2360,3 +2360,47 @@ func mustSourceLoc(v *lisp.LVal) token.Location {
 	loc, _ := v.Source()
 	return loc
 }
+
+// TestEngine_FrameEnvsThroughHostFunction: the caller of a Go function keeps
+// its environment whatever the host named the function. The engine once knew
+// Go functions by the "<" that the ids of registered builtins start with, so
+// an id without it hid every frame further out.
+func TestEngine_FrameEnvsThroughHostFunction(t *testing.T) {
+	t.Parallel()
+	for _, fid := range []string{"<host-map>", "host-map"} {
+		t.Run(fid, func(t *testing.T) {
+			t.Parallel()
+			e := New()
+			e.Enable()
+			w := watchStops(t, e)
+			env := newTestEnv(t, e)
+			host := lisp.FunInPackage(lisp.DefaultUserPackage, fid, lisp.Formals("f"), func(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
+				return env.FunCall(args.Cells[0], lisp.SExpr(nil))
+			})
+			rc := env.PutGlobal(lisp.Symbol("host-map"), host)
+			require.NotEqual(t, lisp.LError, rc.Type, "%v", rc)
+			e.Breakpoints().Set("test", 2, "")
+
+			resultCh := make(chan *lisp.LVal, 1)
+			go func() {
+				resultCh <- env.LoadString("test", `(defun inner ()
+  (+ 1 2))
+(defun outer (o) (+ o (host-map inner)))
+(outer 5)`)
+			}()
+			w.WaitStopped(t, "engine did not pause")
+			// The oldest frame is outer's own.
+			frame := e.FrameEnvs()[0]
+			if assert.NotNil(t, frame, "outer's variables are not available") {
+				assert.Equal(t, 5, frame.Get(lisp.Symbol("o")).Int)
+			}
+			e.Resume()
+			select {
+			case res := <-resultCh:
+				assert.Equal(t, 8, res.Int, "%v", res)
+			case <-time.After(debugEventBackstop):
+				t.Fatal("timeout waiting for eval result")
+			}
+		})
+	}
+}

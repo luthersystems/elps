@@ -18,7 +18,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -586,9 +585,9 @@ func (e *Engine) FrameEnvs() []*lisp.LEnv {
 		switch {
 		case i < len(e.calls) && e.calls[i].matches(frames[i].FID, e.pausedEnv.Runtime):
 			env = e.calls[i].caller
-		case strings.HasPrefix(frames[i].FID, "<"):
-			// A builtin or special operator, <builtin-function ``map''>,
-			// runs in the environment of its caller.
+		case frames[i].Native:
+			// Go code, a builtin or a special operator, runs in the
+			// environment of its caller.
 		default:
 			// A macro, for which there is no entry hook, or a function
 			// entered while the debugger was disabled. A frame further

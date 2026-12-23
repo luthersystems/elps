@@ -102,7 +102,8 @@ func TestTemplatePlanFieldPolicy(t *testing.T) {
 			"Source": "reset: frames are created only during VM evaluation (#629)", "FID": "reset: no frames are published",
 			"Package": "reset: no frames are published", "Name": "reset: no frames are published",
 			"HeightLogical": "reset: no frames are published", "Terminal": "reset: no frames are published",
-			"TROBlock": "reset: no frames are published", "TailIterations": "reset: no frames are published",
+			"TROBlock": "reset: no frames are published", "Native": "reset: no frames are published",
+			"TailIterations": "reset: no frames are published",
 		}},
 	}
 	for _, tc := range types {

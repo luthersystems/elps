@@ -2315,6 +2315,7 @@ func (env *LEnv) macroCall(ctx context.Context, fun, args *LVal) *LVal {
 	if err != nil {
 		return env.Error(err)
 	}
+	env.Runtime.Stack.Top().Native = fun.Builtin() != nil
 	defer env.Runtime.Stack.Pop()
 	// Macros can't participate in tail-recursion optimization at all.  Enable
 	// the TROBlock on the stack fram so TerminalFID never seeks past the
@@ -2426,6 +2427,7 @@ func (env *LEnv) specialOpCall(ctx context.Context, fun, args *LVal, owned bool)
 	if err != nil {
 		return env.errFromGo(err)
 	}
+	env.Runtime.Stack.Top().Native = fun.Builtin() != nil
 	defer env.Runtime.Stack.Pop()
 
 	// Special functions in general cannot be candidates for tail-recursion
@@ -2680,6 +2682,7 @@ func (env *LEnv) funCallFrame(ctx context.Context, fun, args *LVal, owned bool) 
 	if err != nil {
 		return env.errFromGo(err)
 	}
+	env.Runtime.Stack.Top().Native = fun.Builtin() != nil
 	defer env.Runtime.Stack.Pop()
 
 	if npop > 0 {
