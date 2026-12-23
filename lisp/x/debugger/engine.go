@@ -585,7 +585,7 @@ func (e *Engine) FrameEnvs() []*lisp.LEnv {
 		switch {
 		case i < len(e.calls) && e.calls[i].matches(frames[i].FID, e.pausedEnv.Runtime):
 			env = e.calls[i].caller
-		case frames[i].Native:
+		case frames[i].GoFunc:
 			// Go code, a builtin or a special operator, runs in the
 			// environment of its caller.
 		default:

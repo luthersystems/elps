@@ -107,12 +107,12 @@ type CallFrame struct {
 	Terminal bool
 	TROBlock bool // Stop tail-recursion optimization from collapsing this frame
 
-	// Native is true for a function written in Go.  It runs in its caller's
+	// GoFunc is true for a function written in Go.  It runs in its caller's
 	// environment, so a debugger finds the caller's variables through it.
 	// The frame keeps this because the FID cannot say it: a host names its
 	// function as it likes (Fun).  It fits in the padding after the bools
 	// (see TailIterations).
-	Native bool
+	GoFunc bool
 
 	// TailIterations counts tail-call iterations performed at this frame.
 	// Each turn of a tail loop increments it by exactly one, regardless of
@@ -607,7 +607,7 @@ func (s *CallStack) PushFID(src *token.Location, fid string, pkg string, name st
 	f.HeightLogical = heff
 	f.Terminal = false
 	f.TROBlock = false
-	f.Native = false
+	f.GoFunc = false
 	f.TailIterations = 0
 	return nil
 }
