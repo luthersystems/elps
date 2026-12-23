@@ -2224,7 +2224,7 @@ func TestBracketListIgnored(t *testing.T) {
 
 func TestDefaultAnalyzers(t *testing.T) {
 	analyzers := DefaultAnalyzers()
-	assert.Len(t, analyzers, 50)
+	assert.Len(t, analyzers, 51)
 	names := AnalyzerNames()
 	assert.Equal(t, []string{
 		"blank-read",
@@ -2240,6 +2240,7 @@ func TestDefaultAnalyzers(t *testing.T) {
 		"duplicate-keyword",
 		"handler-order",
 		"if-arity",
+		"ignored-result",
 		"in-package-toplevel",
 		"iteration-mutation",
 		"lambda-list",
@@ -2743,6 +2744,7 @@ func TestSeverity_AnalyzerDefaults(t *testing.T) {
 		"comparator-mutation":   SeverityError,
 		"stable-mutation":       SeverityError,
 		"stable-mutable-global": SeverityWarning,
+		"ignored-result":        SeverityWarning,
 		// Warning, not error: a callback that writes to the collection it is
 		// walking is sometimes deliberate, and unlike a comparator it runs a
 		// defined number of times in a defined order.

@@ -80,6 +80,7 @@ var valueWalkerFunctions = map[string]string{ //nolint:gosec // G101: function n
 	"github.com/luthersystems/elps/lint.macroResultWalker.findMacros":                      "syntax walker: finds defmacro forms of source, skipping quoted data",
 	"github.com/luthersystems/elps/lint.macroResultWalker.template":                        "syntax walker: visits a quasiquote template of source for its unquote holes; values inserted under quote or a nested quasiquote are data",
 	"github.com/luthersystems/elps/lint.mentionsUnquoted":                                  "syntax walker: visits source forms with syntax and quote rules",
+	"github.com/luthersystems/elps/lint.mayIgnoreResult":                                   "syntax walker: visits source forms with syntax and quote rules",
 	"github.com/luthersystems/elps/lint.markQuotedLists":                                   "syntax walker: visits source forms with syntax and quote rules",
 	"github.com/luthersystems/elps/lint.nodeMentionsRethrowContext":                        "syntax walker: visits source forms with syntax and quote rules",
 	"github.com/luthersystems/elps/lint.walkLambdaListCalls":                               "syntax walker: visits source forms with syntax and quote rules",

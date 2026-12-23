@@ -988,6 +988,7 @@ func DefaultAnalyzers() []*Analyzer {
 		AnalyzerIterationMutation,
 		AnalyzerStableMutation,
 		AnalyzerStableMutableGlobal,
+		AnalyzerIgnoredResult,
 		AnalyzerUnnecessaryProgn,
 		AnalyzerWithCleanupForms,
 		AnalyzerUndefinedSymbol,

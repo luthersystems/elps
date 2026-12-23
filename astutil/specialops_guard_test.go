@@ -25,6 +25,13 @@ import (
 var specialOpAllowlist = map[string]string{
 	"lisp/stable.go:var langEffects":                            "keys each core registration, special operators included, by name to its effect class; it dispatches nothing",
 	"lisp/lisplib/libschema/effects.go:var effects":             "keys each libschema builtin by name to its effect class; the names collide with special forms but nothing is dispatched",
+	"lint/ignored_result.go:ignoresOnPurpose":                   "names the forms the check skips whole; the walker decides scopes and syntax",
+	"lint/ignored_result.go:programNames":                       "reads the names a file defines, qualified and def-like spellings included, which the walker does not report as definitions",
+	"lint/ignored_result.go:bindsUnseen":                        "names the qualified spellings the walker does not bind",
+	"lint/ignored_result.go:defLike":                            "excludes default from the def... spelling of a definition; dispatches nothing",
+	"lint/ignored_result.go:ignoresChild":                       "says which child values a core form throws away, which CodeWalker does not model",
+	"lint/ignored_result.go:eachChild":                          "steps over cond clauses and let bindings to say which child values are thrown away",
+	"lint/ignored_result.go:bindsFirst":                         "names the forms whose first argument is a binding list, for eachChild",
 	"analysis/analyzer.go:analyzer.prescanForm":                 "registers one selected package declaration using walker definition events",
 	"analysis/analyzer.go:extractSetSymbolNode":                 "extracts the literal symbol operand of set, including explicit quote",
 	"analysis/codewalk.go:analyzer.bindingForm":                 "excludes explicit call policies from application-defined grammar",
