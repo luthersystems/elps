@@ -69,3 +69,9 @@ func TestSequenceExceedsAgreesWithTheLoop(t *testing.T) {
 	}
 	assert.Positive(t, exceeded)
 }
+
+// An embedder may set the limit to the largest int to mean no limit.
+func TestSequenceExceedsWithoutALimit(t *testing.T) {
+	assert.False(t, sequenceExceeds(Int(math.MinInt), Int(math.MaxInt), Int(1), math.MaxInt))
+	assert.True(t, sequenceExceeds(Int(math.MinInt), Int(math.MaxInt), Int(1), math.MaxInt-1))
+}

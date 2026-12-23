@@ -81,20 +81,27 @@ func ScanFile(exprs []*lisp.LVal, filename string, cfg *Config) []*FunctionSumma
 		summaries = append(summaries, summary)
 		return true
 	}
+	imports := make(map[string][]string)
 	for _, expr := range exprs {
-		if name := inPackageName(expr); name != "" {
+		if name := packageArg(expr, "in-package"); name != "" {
 			pkg = name
 		}
+		if name := packageArg(expr, "use-package"); name != "" {
+			imports[pkg] = append(imports[pkg], name)
+		}
 		codewalk.Syntax(expr, codewalk.SyntaxContext{Parent: nil, Depth: 0}, visit)
+	}
+	for _, summary := range summaries {
+		summary.imports = imports[summary.Package]
 	}
 	return summaries
 }
 
-// inPackageName returns the package a top-level in-package form selects, or
-// "" for any other form.
-func inPackageName(expr *lisp.LVal) string {
+// packageArg returns the package that a top-level form names when op, such as
+// in-package, is its operator, or "" for any other form.
+func packageArg(expr *lisp.LVal, op string) string {
 	switch astutil.HeadSymbol(expr) {
-	case "in-package", "lisp:in-package":
+	case op, "lisp:" + op:
 		if !expr.IsQuoted() && astutil.ArgCount(expr) >= 1 {
 			return astutil.PackageNameArg(expr.Cells[1])
 		}

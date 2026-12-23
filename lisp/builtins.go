@@ -3290,6 +3290,11 @@ const maxSequenceWalk = 1 << 26
 // refused a huge range (luthersystems/elps#1083).  False means "not known",
 // and leaves the answer to the loop.
 func sequenceExceeds(start, stop, step *LVal, limit int) bool {
+	if limit == math.MaxInt {
+		// The caller reports limit+1 elements, which would overflow, and no
+		// list is longer than the largest int.
+		return false
+	}
 	if start.Type == LInt && step.Type == LInt {
 		if stop.Type == LInt {
 			if start.Int >= stop.Int {

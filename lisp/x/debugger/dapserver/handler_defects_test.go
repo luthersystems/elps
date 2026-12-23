@@ -374,3 +374,45 @@ func TestDAPServer_ReconnectAfterDisconnect(t *testing.T) {
 	connect(t, srv, e)
 	assert.False(t, e.IsEnabled())
 }
+
+// A client that disconnects takes its breakpoints and its unfinished step
+// with it: the next client never asked for them.
+func TestDAPServer_NextClientStartsClean(t *testing.T) {
+	t.Parallel()
+	e := debugger.New()
+	e.Enable()
+	srv := New(e)
+	first, done := connect(t, srv, e)
+	first.breakAt(1, 4)
+	first.send(&dap.SetFunctionBreakpointsRequest{
+		Request:   first.request("setFunctionBreakpoints"),
+		Arguments: dap.SetFunctionBreakpointsArguments{Breakpoints: []dap.FunctionBreakpoint{{Name: "h"}}},
+	})
+	first.read() // SetFunctionBreakpointsResponse
+	first.configDone()
+	env := newDAPTestEnv(t, e)
+	gate := newPauseGate(t, env)
+	result := make(chan *lisp.LVal, 1)
+	go func() {
+		result <- env.LoadString("test", "(debug-test-gate)\n(defun h (x) x)\n(set 'a 1)\n(h 3)")
+	}()
+	first.waitStopped()
+	first.send(&dap.NextRequest{Request: first.request("next"), Arguments: dap.NextArguments{ThreadId: elpsThreadID}})
+	first.read() // NextResponse
+	gate.WaitEntered(t)
+	first.disconnect()
+	<-done
+
+	second, _ := connect(t, srv, e)
+	second.configDone()
+	gate.Release()
+	second.startRead()
+	select {
+	case v := <-result:
+		assert.Equal(t, 3, v.Int)
+	case msg := <-second.pendingMsg:
+		t.Fatalf("the program stopped for the client that left: %+v", msg)
+	case <-time.After(debugEventBackstop):
+		t.Fatal("the program did not finish")
+	}
+}

@@ -31,9 +31,16 @@ func BuildGraph(summaries []*FunctionSummary) *CallGraph {
 		Functions: make(map[string]*FunctionSummary, len(summaries)),
 	}
 	packages := make(map[string][]string, len(summaries))
+	imports := make(map[string][]string)
 	for _, s := range summaries {
 		if !slices.Contains(packages[s.Name], s.Package) {
 			packages[s.Name] = append(packages[s.Name], s.Package)
+		}
+		// use-package acts on the package, so every file of it counts.
+		for _, name := range s.imports {
+			if !slices.Contains(imports[s.Package], name) {
+				imports[s.Package] = append(imports[s.Package], name)
+			}
 		}
 	}
 	key := func(d definition) string {
@@ -49,13 +56,23 @@ func BuildGraph(summaries []*FunctionSummary) *CallGraph {
 			}
 			return callee
 		}
-		// A call by bare name reaches the caller's own package first. Failing
-		// that, the name was imported, or the file that defines it has no
-		// in-package form and its package is not known here. One candidate
-		// is then the callee. With several, any choice would be a guess, and
-		// a wrong edge puts a false score on the caller.
-		if own := packages[callee]; slices.Contains(own, callerPkg) || len(own) == 1 {
+		// A call by bare name reaches the caller's own package first, then a
+		// package it uses. Failing both, the file that defines it may have no
+		// in-package form, so that its package is not known here. One
+		// candidate is then the callee. With several, any choice would be a
+		// guess, and a wrong edge puts a false score on the caller.
+		candidates := packages[callee]
+		if slices.Contains(candidates, callerPkg) || len(candidates) == 1 {
 			return key(definition{pkg: callerPkg, name: callee})
+		}
+		var used []string
+		for _, pkg := range imports[callerPkg] {
+			if slices.Contains(candidates, pkg) {
+				used = append(used, pkg)
+			}
+		}
+		if len(used) == 1 {
+			return key(definition{pkg: used[0], name: callee})
 		}
 		return callee
 	}

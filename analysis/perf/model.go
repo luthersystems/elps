@@ -95,6 +95,9 @@ type FunctionSummary struct {
 	SuppressAll bool
 	// SuppressedRules contains rule IDs suppressed for this function.
 	SuppressedRules map[RuleID]bool
+	// imports are the packages that the file uses in this function's package.
+	// BuildGraph needs them to tell which package a bare name comes from.
+	imports []string
 }
 
 // CallGraph holds the complete call graph for a set of source files.

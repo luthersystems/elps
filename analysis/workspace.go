@@ -16,6 +16,7 @@ import (
 	"sync"
 
 	"github.com/luthersystems/elps/astutil"
+	"github.com/luthersystems/elps/internal/testforms"
 	"github.com/luthersystems/elps/lisp"
 	"github.com/luthersystems/elps/parser/rdparser"
 	"github.com/luthersystems/elps/parser/token"
@@ -471,12 +472,36 @@ func scanFileFull(source []byte, filename string) fileScan {
 // package too, so it reads the nested package forms, as Analyze does for the
 // file itself.  Reading only the outermost forms made every other file see
 // such a name as undefined (luthersystems/elps#1085).
+//
+// A name can have several definitions, and other files see one of them: see
+// definitionRank.
 func extractDefinitions(exprs []*lisp.LVal) []ExternalSymbol {
-	exprs = astutil.PackageForms(exprs)
+	topLevel := make(map[*lisp.LVal]bool, len(exprs))
+	for _, expr := range exprs {
+		topLevel[expr] = true
+	}
+	exprs = workspaceForms(exprs)
 	// Collect definitions keyed by package-qualified name so
 	// multi-package files can define the same symbol in different packages.
 	defs := make(map[string]*ExternalSymbol)
+	ranks := make(map[string]int)
 	currentPkg := lisp.DefaultUserPackage
+	add := func(expr *lisp.LVal, sym *ExternalSymbol) {
+		if sym == nil {
+			return
+		}
+		sym.Package = currentPkg
+		key := definitionKey(sym.Package, sym.Name)
+		isSet := sym.Kind == SymVariable
+		rank := definitionRank(isSet, topLevel[expr])
+		// Of two equal definitions the last one is in force once the file is
+		// loaded. A second set gives a variable a new value; the first one is
+		// where the variable is introduced.
+		if _, ok := defs[key]; ok && (rank < ranks[key] || rank == ranks[key] && isSet) {
+			return
+		}
+		defs[key], ranks[key] = sym, rank
+	}
 
 	for _, expr := range exprs {
 		if expr.Type != lisp.LSExpr || expr.IsQuoted() || len(expr.Cells) == 0 {
@@ -489,25 +514,13 @@ func extractDefinitions(exprs []*lisp.LVal) []ExternalSymbol {
 				currentPkg = name
 			}
 		case "defun":
-			if sym := scanDefun(expr, SymFunction); sym != nil {
-				sym.Package = currentPkg
-				defs[definitionKey(sym.Package, sym.Name)] = sym
-			}
+			add(expr, scanDefun(expr, SymFunction))
 		case "defmacro":
-			if sym := scanDefun(expr, SymMacro); sym != nil {
-				sym.Package = currentPkg
-				defs[definitionKey(sym.Package, sym.Name)] = sym
-			}
+			add(expr, scanDefun(expr, SymMacro))
 		case "deftype":
-			if sym := scanDeftype(expr); sym != nil {
-				sym.Package = currentPkg
-				defs[definitionKey(sym.Package, sym.Name)] = sym
-			}
+			add(expr, scanDeftype(expr))
 		case "set":
-			if sym := scanSet(expr); sym != nil {
-				sym.Package = currentPkg
-				defs[definitionKey(sym.Package, sym.Name)] = sym
-			}
+			add(expr, scanSet(expr))
 		}
 	}
 
@@ -527,12 +540,42 @@ func extractDefinitions(exprs []*lisp.LVal) []ExternalSymbol {
 	return result
 }
 
+// definitionRank orders the definitions of one name. The higher rank is the
+// one that hover, go-to-definition and the arity check of other files use.
+//
+// A form inside another may run late or never, as the set in the body of
+// (defun reset () (set 'cache ...)), so the form at top level wins. A defun
+// wins over a set, because it is the one with a signature and a docstring.
+func definitionRank(isSet, topLevel bool) int {
+	rank := 0
+	if topLevel {
+		rank++
+	}
+	if !isSet {
+		rank += 2
+	}
+	return rank
+}
+
+// workspaceForms returns the package forms of a file that other files can
+// rely on. It leaves out the body of a test: only the test runner runs it, so
+// a name it sets is not there when the program is loaded.
+func workspaceForms(exprs []*lisp.LVal) []*lisp.LVal {
+	program := make([]*lisp.LVal, 0, len(exprs))
+	for _, expr := range exprs {
+		if testforms.Name(astutil.HeadSymbol(expr)) == "" {
+			program = append(program, expr)
+		}
+	}
+	return astutil.PackageForms(program)
+}
+
 func definitionKey(pkg, name string) string {
 	return pkg + "\x00" + name
 }
 
 func scanExportedDefinitionKeys(exprs []*lisp.LVal) map[string]bool {
-	exprs = astutil.PackageForms(exprs)
+	exprs = workspaceForms(exprs)
 	exported := make(map[string]bool)
 	currentPkg := lisp.DefaultUserPackage
 	for _, expr := range exprs {
@@ -607,19 +650,16 @@ func scanSet(expr *lisp.LVal) *ExternalSymbol {
 		return nil
 	}
 	arg := expr.Cells[1]
-	name := ""
-	if arg.Type == lisp.LSymbol {
-		name = arg.Str
-	} else if arg.Type == lisp.LSExpr && arg.IsQuoted() && len(arg.Cells) > 0 && arg.Cells[0].Type == lisp.LSymbol {
-		name = arg.Cells[0].Str
-	}
+	// The name of (set name value) is a runtime value, so it defines nothing
+	// that can be known here.
+	name := extractSetSymbolName(arg)
 	if name == "" {
 		return nil
 	}
 	return &ExternalSymbol{
 		Name:   name,
 		Kind:   SymVariable,
-		Source: astutil.SymbolLoc(arg),
+		Source: setTargetLoc(arg),
 	}
 }
 

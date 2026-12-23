@@ -115,6 +115,10 @@ type Engine struct {
 	// engine, so that Reconnect may enable it again.
 	disconnected bool
 
+	// dropStep asks the eval goroutine to forget a step in progress. The
+	// stepper belongs to that goroutine, so Reconnect cannot reset it itself.
+	dropStep bool
+
 	// calls holds, for each depth of the call stack that a user function
 	// runs at, the environment that called it. See FrameEnvs.
 	calls []callRecord
@@ -635,6 +639,8 @@ func (e *Engine) OnEval(env *lisp.LEnv, expr *lisp.LVal) bool {
 		return false
 	}
 
+	e.takeDropStep()
+
 	// Clear lastContinuedKey when we move to a different source line.
 	// This allows breakpoints to re-fire when the program loops back.
 	if src, ok := expr.Source(); ok && e.lastContinuedKey != "" {
@@ -753,6 +759,7 @@ func (e *Engine) WaitIfPaused(env *lisp.LEnv, expr *lisp.LVal) lisp.DebugAction 
 	}
 
 	e.mu.Lock()
+	e.takeDropStep()
 	if e.stoppedOnEntry {
 		reason = StopEntry
 		e.stoppedOnEntry = false
@@ -883,6 +890,7 @@ func (e *Engine) OnFunEntry(env *lisp.LEnv, fun *lisp.LVal, fenv *lisp.LEnv) {
 		e.mu.Unlock()
 		return
 	}
+	e.takeDropStep()
 	e.recordCall(len(env.Runtime.Stack.Frames), fun.FID(), env)
 
 	// Build qualified and unqualified names from the function value.
@@ -935,6 +943,7 @@ func (e *Engine) OnFunReturn(env *lisp.LEnv, fun, result *lisp.LVal) {
 	e.mu.Lock()
 	evaluating := e.evaluatingCondition
 	if !evaluating {
+		e.takeDropStep()
 		e.dropCalls(len(env.Runtime.Stack.Frames))
 	}
 	e.mu.Unlock()
@@ -973,11 +982,29 @@ func (e *Engine) dropCalls(depth int) {
 	}
 }
 
+// takeDropStep resets the stepping state if Reconnect asked for it. Every
+// hook that reads that state calls it first, on the eval goroutine. The
+// caller holds e.mu.
+func (e *Engine) takeDropStep() {
+	if !e.dropStep {
+		return
+	}
+	e.dropStep = false
+	e.stepper.Reset()
+	e.stepOutReturned = false
+	e.stepInTarget = ""
+	e.stepInTargetCount = 0
+	e.stepInTargetSeen = 0
+}
+
 // AfterFunCall implements lisp.Debugger. Called in Eval after EvalSExpr
 // returns. Uses the stepper's ShouldPausePostCall to check if step-out
 // should fire at the current (post-pop) depth, and clears the
 // stepOutReturned flag.
 func (e *Engine) AfterFunCall(env *lisp.LEnv) bool {
+	e.mu.Lock()
+	e.takeDropStep()
+	e.mu.Unlock()
 	if !e.stepOutReturned {
 		return false
 	}
@@ -1172,10 +1199,18 @@ func (e *Engine) Disconnect() {
 // left the engine disabled and the breakpoints of every later client were
 // accepted and never hit (luthersystems/elps#1089). An engine that the
 // embedder disabled, or never enabled, stays as it is.
+//
+// The new client starts clean. It knows nothing of the breakpoints and the
+// unfinished step of the one before it, and would be stopped by them at
+// places it never asked for.
 func (e *Engine) Reconnect() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.disconnected {
+		e.breakpoints.reset()
+		e.funBreakpoints = nil
+		e.lastContinuedKey = ""
+		e.dropStep = true
 		e.enabled = true
 		e.disconnected = false
 	}

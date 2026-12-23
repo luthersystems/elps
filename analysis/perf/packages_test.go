@@ -159,3 +159,26 @@ func TestAnalyze_FingerprintsAreUnique(t *testing.T) {
 	assert.Equal(t, fingerprint(issues[0]), issues[0].Fingerprint, "the first keeps the value recorded baselines hold")
 	assert.NotEqual(t, issues[0].Fingerprint, issues[1].Fingerprint)
 }
+
+// The file's use-package forms say which of two functions a bare name means.
+func TestAnalyze_ImportedNameInTwoPackages(t *testing.T) {
+	const defs = `
+(in-package 'app)
+(defun save (x) (map 'list (lambda (y) (db-put y)) x))
+(in-package 'store)
+(defun save (x) x)
+(in-package 'web)
+%s
+(defun handler (xs) (save xs))`
+	for uses, want := range map[string]string{
+		"(use-package 'app)":   "app:save",
+		"(use-package 'store)": "store:save",
+		"":                     "save",
+		"(use-package 'app) (use-package 'store)": "save", // a guess either way
+	} {
+		r := analyzeSource(t, fmt.Sprintf(defs, uses))
+		calls := r.Graph.Functions["handler"].Calls
+		require.Len(t, calls, 1)
+		assert.Equal(t, want, calls[0].Callee, uses)
+	}
+}
