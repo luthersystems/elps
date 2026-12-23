@@ -45,13 +45,14 @@ var forkRuntimeFieldPolicy = map[string]string{
 
 	// Rebuilt for the fork: fresh instance, seeded from the template where
 	// the seeding is itself part of the contract (Stack's limits, Registry's
-	// Lang, the two counters' continuity).
-	"Registry": "rebuilt",
-	"Stack":    "rebuilt",
-	"Package":  "rebuilt",
-	"numenv":   "rebuilt",
-	"numsym":   "rebuilt",
-	"settings": "copied",
+	// Lang, the counters' continuity).
+	"Registry":    "rebuilt",
+	"Stack":       "rebuilt",
+	"Package":     "rebuilt",
+	"numenv":      "rebuilt",
+	"numsym":      "rebuilt",
+	"numinternal": "rebuilt",
+	"settings":    "copied",
 	// Values are copied at publication and borrowed until a VM's first write.
 	"values": "copied",
 	// Each VM rebuilds the flag from the presence of a published map.

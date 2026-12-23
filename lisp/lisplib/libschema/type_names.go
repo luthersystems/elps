@@ -7,10 +7,9 @@ import "github.com/luthersystems/elps/lisp"
 // Built-in type names as plain checks (luthersystems/elps#905).
 //
 // s:int is the string "int", and s:has-key turns it into a new validator,
-// which takes a gensym.  A typed formal, s:is? and a match pattern check a
-// type name on each call, so they use this table instead: it builds
-// nothing and takes no gensym, so later gensym names do not move.  Each
-// check accepts what the validator getHandler builds accepts, with the
+// a cost to avoid on each call.  A typed formal, s:is? and a match pattern
+// check a type name on each call, so they use this table instead, which
+// builds nothing.  Each check accepts what the validator getHandler builds accepts, with the
 // same condition (TestTypeNameTable).
 
 // typeNameChecks maps each built-in type name that needs no constraint to

@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"math"
 	"regexp"
-	"strings"
 	"sync/atomic"
 
+	"github.com/luthersystems/elps/internal/funname"
 	"github.com/luthersystems/elps/internal/funraw"
 	"github.com/luthersystems/elps/internal/templatepolicy"
 	"github.com/luthersystems/elps/lisp"
@@ -454,8 +454,8 @@ func getHandler(env *lisp.LEnv, in *lisp.LVal, name string, constraints []*lisp.
 // one would be an API break for an extension point whose whole point is that
 // the value it returns is runtime-independent.  Global-and-atomic also gives
 // FIDs that stay distinct across runtimes, which is what you want when reading
-// a stack trace out of a process running many.  lisp.Runtime.gensym is the
-// in-tree precedent for the atomic counter.
+// a stack trace out of a process running many.  lisp.Runtime.GenInternalID
+// is the in-tree precedent for the atomic counter.
 var symcounter atomic.Uint64
 
 // GenSymbol returns a fresh name for an anonymous validator.  It is safe to
@@ -467,20 +467,23 @@ var symcounter atomic.Uint64
 // an env in hand should call NewValidatorEnv.  GenSymbol and NewValidator keep
 // the process-global counter only for callers that have no runtime.
 func GenSymbol() string {
-	return fmt.Sprintf("_validation_fun_%d", symcounter.Add(1))
+	return fmt.Sprintf(funname.ValidatorPrefix+"%d", symcounter.Add(1))
 }
 
-// runtimeSymbol names a validator from env's Runtime symbol counter -- the
-// counter lisp's own gensym draws from, which a Template captures at
-// publication and restores into every VM it mints.  Two fresh environments,
-// or two VMs of one template, that build validators in the same order
-// therefore produce the same names whatever else the process has done
-// (issue #679).  A nil env or runtime falls back to GenSymbol.
+// runtimeSymbol names a validator from env's Runtime internal counter
+// (lisp.Runtime.GenInternalID), which a Template captures at publication and
+// restores into every VM it mints.  Two fresh environments, or two VMs of
+// one template, that build validators in the same order therefore produce
+// the same names whatever else the process has done (issue #679).  It was
+// the counter gensym reads, so building a validator changed the program's
+// later gensym names.  A nil env or runtime falls back to GenSymbol.
+//
+// The padding keeps these names apart from GenSymbol's.
 func runtimeSymbol(env *lisp.LEnv) string {
 	if env == nil || env.Runtime == nil {
 		return GenSymbol()
 	}
-	return "_validation_fun_" + strings.TrimPrefix(env.Runtime.GenSym(), "gen")
+	return fmt.Sprintf(funname.ValidatorPrefix+"%08d", env.Runtime.GenInternalID())
 }
 
 // validatorTag is a private zero-size type whose TYPE identifies a schema
@@ -622,7 +625,7 @@ func applyConstraint(env *lisp.LEnv, constraint *lisp.LVal, input *lisp.LVal) *l
 	// a field type any more than by calling it.
 	if env.Runtime.InStable() {
 		if e, _ := lisp.EffectOf(constraint); !e.Stable() {
-			return env.ImpureCall(fmt.Sprintf("%s:%s", constraint.Package(), constraint.FID()))
+			return env.ImpureCall(fmt.Sprintf("%s:%s", constraint.Package(), funname.Display(constraint.FID())))
 		}
 	}
 	return constraint.Builtin()(env, input)
@@ -744,7 +747,7 @@ func NewValidator(formals *lisp.LVal, fn lisp.LBuiltin) *lisp.LVal {
 }
 
 // NewValidatorEnv is NewValidator with the FID drawn from env's Runtime
-// symbol counter instead of the process-global one, so a VM that builds the
+// internal counter (runtimeSymbol) instead of the process-global one, so a VM that builds the
 // same validators in the same order names them identically however much else
 // the process has built (issue #679).  It carries NewValidator's contract
 // otherwise; a validator built this way may still be shared across runtimes,

@@ -270,6 +270,7 @@ func TestLispBuiltinLookup(t *testing.T) {
 type lookupProbe struct {
 	result, gensyms string
 	steps           int64
+	nextInternalID  uint64 // counts the validators built
 }
 
 func probeLookup(t *testing.T, env *lisp.LEnv) lookupProbe {
@@ -281,7 +282,7 @@ func probeLookup(t *testing.T, env *lisp.LEnv) lookupProbe {
 	steps := env.Runtime.TotalSteps() - before
 	require.Positive(t, steps, "steps are counted")
 	gensyms := evalOK(t, env, `(list (gensym) (gensym) (gensym))`)
-	return lookupProbe{result: result, gensyms: gensyms, steps: steps}
+	return lookupProbe{result: result, gensyms: gensyms, steps: steps, nextInternalID: env.Runtime.GenInternalID()}
 }
 
 func reboundFloorEnv(t *testing.T) *lisp.LEnv {

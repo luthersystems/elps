@@ -11,8 +11,8 @@ import (
 )
 
 // TestBoolAndFalsyBuildNothingPerCall checks that a validation with s:bool or
-// s:is-falsy builds no new validator. A new validator takes a name from the
-// runtime's symbol counter, so (gensym) after the validations shows it
+// s:is-falsy builds no new validator. A new validator takes a number from
+// the runtime's internal counter, so the next number shows it
 // (luthersystems/elps#994).
 func TestBoolAndFalsyBuildNothingPerCall(t *testing.T) {
 	for _, def := range []string{
@@ -21,16 +21,15 @@ func TestBoolAndFalsyBuildNothingPerCall(t *testing.T) {
 		`(s:make-validator "T" s:any (s:is-falsy))`,
 	} {
 		t.Run(def, func(t *testing.T) {
-			gensymAfter := func(n int) string {
+			nextAfter := func(n int) uint64 {
 				env := newSchemaEnv(t)
 				src := "(set 'T " + def + ")" +
-					strings.Repeat(" (ignore-errors (s:validate T true))", n) +
-					" (gensym)"
+					strings.Repeat(" (ignore-errors (s:validate T true))", n)
 				v := env.LoadStringContext(context.Background(), "test", src)
 				require.NotEqual(t, lisp.LError, v.Type, "%v", v)
-				return v.String()
+				return env.Runtime.GenInternalID()
 			}
-			assert.Equal(t, gensymAfter(0), gensymAfter(5))
+			assert.Equal(t, nextAfter(0), nextAfter(5))
 		})
 	}
 }

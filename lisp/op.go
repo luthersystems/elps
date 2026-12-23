@@ -1545,11 +1545,6 @@ func opDefault(env *LEnv, s *LVal) *LVal {
 // error is still the one lisp:key? raises.
 func opGetDefault(env *LEnv, s *LVal) *LVal {
 	loc := env.loc
-	// The expansion's lisp:let took one environment ID before it evaluated
-	// map-form.  Lambda names (_funN) come from the same counter and show in
-	// error text and stack traces, so take the ID here to keep every name a
-	// program prints after a get-default the same.
-	env.Runtime.GenEnvID()
 	m := env.Eval(s.Cells[0])
 	if m.IsError() {
 		return m

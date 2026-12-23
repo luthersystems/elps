@@ -190,7 +190,10 @@ func macroDefconst(env *LEnv, args *LVal) *LVal {
 
 func macroCurryFun(env *LEnv, args *LVal) *LVal {
 	funExpr, argExprs := args.Cells[0], args.Cells[1:]
-	argsym := env.GenSym()
+	argsym := env.macroTemp(args, "args")
+	if argsym.IsError() {
+		return argsym
+	}
 	callCells := []*LVal{
 		Symbol("lisp:apply"),
 		funExpr,
@@ -221,7 +224,10 @@ func macroDeftype(env *LEnv, args *LVal) *LVal {
 	if formals.Type != LSExpr {
 		return env.ErrorfAt(formals, "second argument is not a list: %v", GetType(formals))
 	}
-	fqname := env.GenSym()
+	fqname := env.macroTemp(args, "name")
+	if fqname.IsError() {
+		return fqname
+	}
 	lambda := Cells{
 		psymbol("lambda"),
 		formals,
@@ -1370,7 +1376,7 @@ func macroTrace(env *LEnv, args *LVal) *LVal {
 	if expr.IsError() {
 		return expr
 	}
-	sym := env.expansionGenSym("lisp:trace")
+	sym := env.macroTemp(args, "value")
 	if sym.IsError() {
 		return sym
 	}

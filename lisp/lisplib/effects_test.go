@@ -60,7 +60,6 @@ func TestLibraryEffectsRefuseMutation(t *testing.T) {
 	for _, src := range []string{
 		`(stable (lambda () (elpspath:?set! (sorted-map) "a" 1)))`,
 		`(stable (lambda () (json:use-string-numbers true)))`,
-		`(stable (lambda () (s:gt 3)))`,
 	} {
 		v := call(src)
 		assert.Equal(t, lisp.CondImpureCall, v.Str, "%s: %v", src, v)
@@ -93,8 +92,8 @@ func TestLibraryFunctionValuesAreClassified(t *testing.T) {
 // in Go.  A validator is applied by s:validate without going through the
 // evaluator, so libschema applies the guard itself: an unclassified one is
 // refused and a classified one runs.  A Go record's getter and type run;
-// a method runs only when its spec gives it a stable class.  (s:ref T)
-// builds a validator, so it is refused like the other constructors.
+// a method runs only when its spec gives it a stable class.  Wrapping an
+// unclassified validator in one built there does not get it past the guard.
 func TestStableReachesHostSchemaValues(t *testing.T) {
 	env := lisp.NewEnv(nil)
 	env.Runtime.Reader = parser.NewReader()
@@ -128,7 +127,7 @@ func TestStableReachesHostSchemaValues(t *testing.T) {
 		`(stable (lambda () (s:validate host-v 1)))`,
 		`(stable (lambda () ((order :status "new") 'touch)))`,
 		`(stable (lambda () ((order :status "new") 'other)))`,
-		`(stable (lambda () (s:ref order)))`,
+		`(stable (lambda () (s:validate (s:has-key "x" host-v) (sorted-map "x" 1))))`,
 	} {
 		v := call(src)
 		assert.Equal(t, lisp.CondImpureCall, v.Str, "%s: %v", src, v)

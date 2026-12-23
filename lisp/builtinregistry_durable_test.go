@@ -115,6 +115,7 @@ type loadProbe struct {
 	loadCharges      []int
 	steps            int64
 	materialized     int
+	nextInternalID   uint64 // counts the validators built
 }
 
 func probeLoad(t *testing.T, env *lisp.LEnv, doc []byte) loadProbe {
@@ -140,6 +141,7 @@ func probeLoad(t *testing.T, env *lisp.LEnv, doc []byte) loadProbe {
 		names = append(names, evalOK(t, env, `(gensym)`))
 	}
 	p.gensyms = strings.Join(names, " ")
+	p.nextInternalID = env.Runtime.GenInternalID()
 	return p
 }
 
@@ -175,6 +177,7 @@ func TestDurableFreshLoadParity(t *testing.T) {
 		t.Helper()
 		assert.Equal(t, want.results, got.results, name)
 		assert.Equal(t, want.gensyms, got.gensyms, name)
+		assert.Equal(t, want.nextInternalID, got.nextInternalID, name)
 		assert.Equal(t, want.loadCharges, got.loadCharges, name)
 		assert.Equal(t, want.steps, got.steps, name)
 	}

@@ -90,11 +90,7 @@ func (r *valueRenderer) stack(s *CallStack) {
 			r.traceText(f.Package)
 			r.text(":")
 		}
-		if f.Name != "" {
-			r.traceText(f.Name)
-		} else {
-			r.traceText(f.FID)
-		}
+		r.traceText(f.displayName())
 		if f.Terminal {
 			r.text(" [terminal]")
 		}

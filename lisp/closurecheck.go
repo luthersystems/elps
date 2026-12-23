@@ -68,10 +68,9 @@ type ClosureIssue struct {
 // walk charges one step per list it walks and per macro it expands, as
 // macroexpand-all does, so it stops at env's step budget, step limit or
 // cancelled context with that error.  It evaluates no Lisp code and does
-// not change fn or any binding.  Like macroexpand-all, it advances the
-// runtime's gensym counter when a builtin macro it expands calls
-// LEnv.GenSym (trace, curry-function and deftype do), so the names later
-// gensym calls return move on.  It returns an error for a value that is
+// not change fn or any binding.  elps's own macros leave the gensym counter
+// alone; a host's Go macro that calls LEnv.GenSym moves it here, as it does
+// under macroexpand-all.  It returns an error for a value that is
 // not such a function.
 func (env *LEnv) CheckClosure(fn *LVal) ([]ClosureIssue, error) {
 	if fn == nil || fn.Type != LFun || fn.Builtin() != nil || fn.IsSpecialFun() || fn.funEnv() == nil || len(fn.Cells) == 0 {

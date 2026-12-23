@@ -27,6 +27,7 @@ func TestTemplatePlanOwnsMetadataAndStackFreeErrors(t *testing.T) {
 	source.Runtime.Stack.MaxHeightPhysical = 23
 	source.Runtime.numenv.Store(41)
 	source.Runtime.numsym.Store(43)
+	source.Runtime.numinternal.Store(47)
 	errValue := Errorf("saved failure")
 	pkg.symbols["failure"] = errValue
 	alias := Errorf("another failure")
@@ -44,6 +45,7 @@ func TestTemplatePlanOwnsMetadataAndStackFreeErrors(t *testing.T) {
 	source.Runtime.Stack.MaxHeightPhysical = 101
 	source.Runtime.numenv.Store(103)
 	source.Runtime.numsym.Store(107)
+	source.Runtime.numinternal.Store(109)
 	errValue.Cells[0].Str = "changed source failure"
 	var siblings []*LEnv
 	for range 2 {
@@ -56,7 +58,7 @@ func TestTemplatePlanOwnsMetadataAndStackFreeErrors(t *testing.T) {
 		if got == pkg || vm.Runtime == source.Runtime || got.Doc != "original package" || got.SymbolDoc("failure") != "original symbol" || got.GetFunName("function-id") != "original-function" || !reflect.DeepEqual(got.Externals(), []string{"failure", "other"}) {
 			t.Fatalf("package metadata changed: %+v", got)
 		}
-		if vm.Runtime.MaxAlloc != 17 || vm.Runtime.Stack.MaxHeightPhysical != 23 || vm.Runtime.numenv.Load() != 41 || vm.Runtime.numsym.Load() != 43 {
+		if vm.Runtime.MaxAlloc != 17 || vm.Runtime.Stack.MaxHeightPhysical != 23 || vm.Runtime.numenv.Load() != 41 || vm.Runtime.numsym.Load() != 43 || vm.Runtime.numinternal.Load() != 47 {
 			t.Fatal("runtime configuration or identifier counters changed")
 		}
 		recorded, other := got.symbolTable()["failure"], got.symbolTable()["alias"]

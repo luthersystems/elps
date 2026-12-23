@@ -228,6 +228,7 @@ type parityProbe struct {
 	steps              int64
 	dumpCharges        []int
 	loadCharges        []int
+	nextInternalID     uint64 // counts the validators built
 }
 
 func probeParity(t *testing.T, env *lisp.LEnv) parityProbe {
@@ -253,6 +254,7 @@ func probeParity(t *testing.T, env *lisp.LEnv) parityProbe {
 		names = append(names, evalString(t, env, `(gensym)`))
 	}
 	p.gensyms = strings.Join(names, " ")
+	p.nextInternalID = env.Runtime.GenInternalID()
 	return p
 }
 

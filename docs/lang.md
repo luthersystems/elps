@@ -610,7 +610,7 @@ These raise `impure-call`, and the builtin does not run:
 |---------|----------|
 | Mutating any value or binding | `assoc!`, `append!`, `set!`, `stable-sort`, `elpspath:?set!` |
 | Changing global or host state | `set`, `defun`, `json:use-string-numbers`, a ledger write |
-| Taking a name from the runtime's symbol counter | `gensym` (except while a macro expands, as `trace` does), `curry-function`, the `s:` validator constructors such as `s:gt` |
+| Taking a name from the runtime's symbol counter | `gensym` (except while a macro expands) |
 | A host builtin the host has not classified | |
 
 A macro used inside a stable function may call `gensym` while it expands,
@@ -627,8 +627,7 @@ The exception is an expansion the program returns as data. `macroexpand`,
 the answer. A macro that quotes a generated name into its expansion, as
 `(quote <gensym>)`, or uses one as the parameter of a `lambda` the function
 returns, makes the same kind of answer, and nothing refuses it: do not
-return such a value from a stable function. `curry-function` returns such a
-`lambda`, so it is refused.
+return such a value from a stable function.
 
 `macroexpand` of a defining form, such as `(macroexpand '(defun f () 1))`,
 is refused too, though expanding it defines nothing. A stable call refuses
@@ -853,7 +852,17 @@ names are unique within a runtime and a fresh runtime running the same program
 generates the same names every time (templates rely on this; a VM made from a
 template continues the template's counter rather than restarting it). It is an ordinary symbol, not an
 uninterned one: `(gensym)` can be `equal?` to a symbol a program spells the
-same way, so do not name your own variables `genNNNNNNNN`.
+same way, so do not name your own variables `genNNNNNNNN`. Only `gensym`
+moves the counter: a built-in macro such as `trace` or a validator such as
+`(s:gt 1)` takes no number from it.
+
+`curry-function`, `trace`, `deftype` and `benchmark-simple` name their
+temporaries from their arguments instead, as `args@1@1`. Two things follow.
+The reader does not accept `@` in a symbol, so a printed expansion, or a
+printed `curry-function` closure, is not source you can read back; save a
+closure with durable JSON. And equal arguments give equal names, so a macro
+that takes the temporaries out of two expansions must rename them before it
+binds both in one scope.
 
 ### Quasiquote traversal
 
@@ -3387,6 +3396,12 @@ The `"file"` value is the source name the library reported when the file was
 loaded, not a host path: for the built-in libraries it is the bare file name
 (`"main.lisp"`, not `"/srv/app/main.lisp"`), and an embedder's own library
 decides it (see "Source names in error stacks" in docs/embed.md).
+
+A function with no name shows as what it is: `user:lambda` for a lambda made
+in package `user`, `s:validator` for a schema validator. Tell two of them
+apart by the frame's source location. Error messages and stack traces use the
+same words. They hold no number, because a number would depend on what ran
+before and on the elps version, and a program can return or store this list.
 
 Frames removed by tail-call optimization are not in the list. Like
 `rethrow`, `error-stack` signals an error when called outside a handler.

@@ -115,6 +115,8 @@ func TestForkCounterContinuity(t *testing.T) {
 		minted[env.Runtime.GenSym()] = true
 	}
 
+	env.Runtime.GenInternalID()
+
 	fork, err := forkTestSnapshot(env)
 	if err != nil {
 		t.Fatalf("fork: %v", err)
@@ -130,6 +132,9 @@ func TestForkCounterContinuity(t *testing.T) {
 	}
 	if got, want := fork.Runtime.numsym.Load(), env.Runtime.numsym.Load(); got != want {
 		t.Errorf("gensym counter not continued: fork %d, template %d", got, want)
+	}
+	if got, want := fork.Runtime.GenInternalID(), uint64(2); got != want {
+		t.Errorf("internal counter not continued: fork minted %d, want %d", got, want)
 	}
 	// The behavioral form of gensym continuity: a name the fork mints must
 	// not be one the template already handed out before the fork.

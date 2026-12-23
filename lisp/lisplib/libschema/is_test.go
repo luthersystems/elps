@@ -3,8 +3,6 @@
 package libschema_test
 
 import (
-	"strconv"
-	"strings"
 	"testing"
 
 	"github.com/luthersystems/elps/lisp"
@@ -47,7 +45,8 @@ func TestFieldSatisfiesParity(t *testing.T) {
 }
 
 // TestIsLisp checks the parts of s:is? that only Lisp has: an interface,
-// a :check that raises its own condition, and gensyms.
+// a :check that raises its own condition, and what a type
+// test builds.
 func TestIsLisp(t *testing.T) {
 	env := newSchemaForkEnv(t)
 	mustLoad(t, env, "is.lisp", `
@@ -68,16 +67,11 @@ func TestIsLisp(t *testing.T) {
 	evalString(t, env, `(set 'limit 3)`)
 	require.Equal(t, "error:too-big", parityOutcome(env, `(s:is? b box)`))
 
-	// A built-in type name takes no gensym, so later gensym names do not
-	// move.
-	num := func(v *lisp.LVal) int {
-		n, err := strconv.Atoi(strings.TrimLeft(v.Str, "gen"))
-		require.NoError(t, err, v.Str)
-		return n
-	}
-	g := evalString(t, env, `(list (gensym) (progn (s:is? 7 s:int) (s:as "a" s:string) (gensym)) (gensym))`)
-	a, b, c := num(g.Cells[0]), num(g.Cells[1]), num(g.Cells[2])
-	require.Equal(t, c-b, b-a, "a type test took a gensym")
+	// A test of a built-in type name builds no validator, which would take
+	// an internal number.
+	before := env.Runtime.GenInternalID()
+	evalString(t, env, `(list (s:is? 7 s:int) (s:as "a" s:string))`)
+	require.Equal(t, before+1, env.Runtime.GenInternalID(), "a type test built a validator")
 }
 
 // TestIsGo checks libschema.Is and libschema.As.
