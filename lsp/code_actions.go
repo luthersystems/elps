@@ -76,7 +76,7 @@ func (s *Server) textDocumentCodeAction(_ *glsp.Context, params *protocol.CodeAc
 			switch analyzerName {
 			case "undefined-symbol":
 				actions = append(actions,
-					fixUndefinedSymbol(params.TextDocument.URI, packageAction{symName: diagnosticSymbol(cachedDiags, diag), content: content, cfg: cfg, diag: &diag})...)
+					fixUndefinedSymbol(params.TextDocument.URI, diag, referenceAction{res: docAnalysis, content: content, cfg: cfg})...)
 			case "unused-variable", "unused-function":
 				// Offer nolint suppression for unused warnings.
 				actions = append(actions,
@@ -104,13 +104,24 @@ func (s *Server) textDocumentCodeAction(_ *glsp.Context, params *protocol.CodeAc
 	return actions, nil
 }
 
-// fixUndefinedSymbol creates code actions to add use-package for the
-// undefined symbol opts.symName, which opts.diag reports.
-func fixUndefinedSymbol(uri string, opts packageAction) []protocol.CodeAction {
-	if opts.cfg == nil || opts.symName == "" {
+// fixUndefinedSymbol creates code actions to add use-package for an undefined
+// symbol.  The name comes from the analysis, by the diagnostic's position, and
+// not from the diagnostic's message, whose wording is for people and can
+// change.
+//
+// A diagnostic published before an edit moved the symbol finds nothing here.
+// unresolvedRefActions still offers the fix, without the link to the
+// diagnostic.
+func fixUndefinedSymbol(uri string, diag protocol.Diagnostic, opts referenceAction) []protocol.CodeAction {
+	if opts.res == nil || opts.cfg == nil {
 		return nil
 	}
-	return usePackageActions(uri, opts.diag.Range, opts)
+	for _, ref := range opts.res.Unresolved {
+		if ref.Source != nil && ref.Source.Line > 0 && elpsToLSPPosition(ref.Source) == diag.Range.Start {
+			return usePackageActions(uri, diag.Range, packageAction{symName: ref.Name, content: opts.content, cfg: opts.cfg, diag: &diag})
+		}
+	}
+	return nil
 }
 
 // referenceAction holds reference analysis and source configuration.
@@ -237,54 +248,30 @@ func diagnosticCodeString(code *protocol.IntegerOrString) string {
 }
 
 func diagnosticDataAnalyzer(data any) string {
-	return diagnosticDataString(data, "analyzer")
-}
-
-// diagnosticDataString returns the string diagnosticData stored under key,
-// or "".
-func diagnosticDataString(data any, key string) string {
-	m, _ := data.(map[string]any)
-	s, _ := m[key].(string)
+	m, ok := data.(map[string]any)
+	if !ok {
+		return ""
+	}
+	v, ok := m["analyzer"]
+	if !ok {
+		return ""
+	}
+	s, _ := v.(string)
 	return s
-}
-
-// diagnosticSymbol returns the name diag is about (lint.Diagnostic.Symbol),
-// or "". The client normally sends back the data the server published with
-// the diagnostic. A client without data support (it is optional in LSP)
-// drops it, so the published diagnostic is the fallback.
-//
-// "" costs the user nothing they can see: unresolvedRefActions offers the
-// same use-package for each unresolved name in the requested range.
-func diagnosticSymbol(cached []protocol.Diagnostic, diag protocol.Diagnostic) string {
-	if name := diagnosticDataString(diag.Data, "symbol"); name != "" {
-		return name
-	}
-	if c := lookupCachedDiagnostic(cached, diag); c != nil {
-		return diagnosticDataString(c.Data, "symbol")
-	}
-	return ""
 }
 
 // lookupCachedAnalyzerName finds a matching diagnostic in the cached list
 // and returns its Code as a string. This works around the glsp bug where
 // Code.Value is lost during JSON round-trip.
 func lookupCachedAnalyzerName(cached []protocol.Diagnostic, diag protocol.Diagnostic) string {
-	if c := lookupCachedDiagnostic(cached, diag); c != nil {
-		return diagnosticCodeString(c.Code)
-	}
-	return ""
-}
-
-// lookupCachedDiagnostic returns the published diagnostic with diag's start
-// and message, or nil.
-func lookupCachedDiagnostic(cached []protocol.Diagnostic, diag protocol.Diagnostic) *protocol.Diagnostic {
-	for i := range cached {
-		c := &cached[i]
-		if c.Range.Start == diag.Range.Start && c.Message == diag.Message {
-			return c
+	for _, c := range cached {
+		if c.Range.Start.Line == diag.Range.Start.Line &&
+			c.Range.Start.Character == diag.Range.Start.Character &&
+			c.Message == diag.Message {
+			return diagnosticCodeString(c.Code)
 		}
 	}
-	return nil
+	return ""
 }
 
 // suppressLintAction creates a code action that adds a ; nolint:analyzer-name

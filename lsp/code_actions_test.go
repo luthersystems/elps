@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/luthersystems/elps/analysis"
-	"github.com/luthersystems/elps/lint"
 	"github.com/luthersystems/elps/parser/token"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -138,7 +137,6 @@ func TestCodeActionFixUndefinedSymbol(t *testing.T) {
 		Source:   strPtr("elps-lint"),
 		Code:     &protocol.IntegerOrString{Value: "undefined-symbol"},
 		Message:  "undefined symbol: join",
-		Data:     map[string]any{"analyzer": "undefined-symbol", "symbol": "join"},
 	}
 
 	result, err := s.textDocumentCodeAction(mockContext(), &protocol.CodeActionParams{
@@ -159,6 +157,7 @@ func TestCodeActionFixUndefinedSymbol(t *testing.T) {
 	for _, a := range actions {
 		if a.Title == "Add (use-package 'string)" {
 			found = true
+			assert.Len(t, a.Diagnostics, 1, "linked to the diagnostic it fixes")
 			require.NotNil(t, a.IsPreferred)
 			assert.True(t, *a.IsPreferred)
 			require.NotNil(t, a.Edit)
@@ -238,27 +237,28 @@ func TestCodeActionOnlyFilter(t *testing.T) {
 	assert.Nil(t, result)
 }
 
-// The symbol comes from the data the server published: what the client sent
-// back, or the published diagnostic when the client dropped it.  The message
-// never decides it.
-func TestDiagnosticSymbol(t *testing.T) {
-	published := convertLintDiagnostic(lint.Diagnostic{
-		Pos:      lint.Position{Line: 1, Col: 2},
-		Message:  "no such name",
-		Analyzer: "undefined-symbol",
-		Symbol:   "join",
-	})
-	cached := []protocol.Diagnostic{published}
-	assert.Equal(t, "join", diagnosticSymbol(nil, published))
+// The symbol comes from the analysis at the diagnostic's position.  The
+// message never decides it.
+func TestFixUndefinedSymbolIgnoresMessage(t *testing.T) {
+	s := testServer()
+	cfg := &analysis.Config{PackageExports: map[string][]analysis.ExternalSymbol{
+		"string": {{Name: "join"}}, "other": {{Name: "decoy"}},
+	}}
+	setTestAnalysisCfg(s, cfg)
+	doc := openDoc(s, "file:///test/undef-message.lisp", "(list 1)\n(join items)")
+	s.ensureAnalysis(doc)
+	opts := referenceAction{res: doc.analysis, content: doc.Content, cfg: cfg}
+	diagAt := func(line, char protocol.UInteger) protocol.Diagnostic {
+		start := protocol.Position{Line: line, Character: char}
+		return protocol.Diagnostic{Range: protocol.Range{Start: start, End: start}, Message: "undefined symbol: decoy"}
+	}
+	actions := fixUndefinedSymbol(doc.URI, diagAt(1, 1), opts)
+	require.Len(t, actions, 1)
+	assert.Equal(t, "Add (use-package 'string)", actions[0].Title)
+	assert.Len(t, actions[0].Diagnostics, 1)
 
-	dropped := published
-	dropped.Data = nil
-	assert.Equal(t, "join", diagnosticSymbol(cached, dropped))
-	assert.Empty(t, diagnosticSymbol(nil, dropped))
-
-	moved := dropped
-	moved.Range.Start.Line = 7
-	assert.Empty(t, diagnosticSymbol(cached, moved))
+	assert.Empty(t, fixUndefinedSymbol(doc.URI, diagAt(0, 1), opts), "no undefined symbol there")
+	assert.Empty(t, fixUndefinedSymbol(doc.URI, diagAt(1, 1), referenceAction{content: doc.Content, cfg: cfg}), "no analysis")
 }
 
 func TestUsePackageInsertPosition(t *testing.T) {

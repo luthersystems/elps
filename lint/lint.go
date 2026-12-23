@@ -264,12 +264,6 @@ type Diagnostic struct {
 	// Analyzer is the name of the check that found this problem.
 	Analyzer string `json:"analyzer"`
 
-	// Symbol is the name the problem is about, as the source spells it.
-	// undefined-symbol sets it, and most checks leave it empty. A tool that
-	// acts on the name (the language server offers a use-package for it)
-	// reads it here rather than out of Message, whose wording can change.
-	Symbol string `json:"symbol,omitempty"`
-
 	// Severity is the severity level of the diagnostic.
 	Severity Severity `json:"severity"`
 
