@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/luthersystems/elps/analysis"
+	"github.com/luthersystems/elps/lint"
 	"github.com/luthersystems/elps/parser/token"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -237,28 +238,30 @@ func TestCodeActionOnlyFilter(t *testing.T) {
 	assert.Nil(t, result)
 }
 
-// The symbol comes from the analysis at the diagnostic's position.  The
-// message never decides it.
-func TestFixUndefinedSymbolIgnoresMessage(t *testing.T) {
-	s := testServer()
-	cfg := &analysis.Config{PackageExports: map[string][]analysis.ExternalSymbol{
-		"string": {{Name: "join"}}, "other": {{Name: "decoy"}},
-	}}
-	setTestAnalysisCfg(s, cfg)
-	doc := openDoc(s, "file:///test/undef-message.lisp", "(list 1)\n(join items)")
-	s.ensureAnalysis(doc)
-	opts := referenceAction{res: doc.analysis, content: doc.Content, cfg: cfg}
-	diagAt := func(line, char protocol.UInteger) protocol.Diagnostic {
-		start := protocol.Position{Line: line, Character: char}
-		return protocol.Diagnostic{Range: protocol.Range{Start: start, End: start}, Message: "undefined symbol: decoy"}
+// Names from a macro expansion can share a position, or have none, so the fix
+// must be for the name the diagnostic reports and not for its neighbor.
+func TestFixUndefinedSymbolNamesTheRightSymbol(t *testing.T) {
+	at := &token.Location{File: "test.lisp", Line: 5, Col: 4}
+	opts := referenceAction{
+		res: &analysis.Result{Unresolved: []*analysis.UnresolvedRef{
+			{Name: "trim", Source: &token.Location{File: "macros.lisp", Line: 5, Col: 4}},
+			{Name: "parse", Source: at},
+			{Name: "join"}, // a symbol a Go macro built
+		}},
+		cfg: &analysis.Config{PackageExports: map[string][]analysis.ExternalSymbol{
+			"string": {{Name: "trim"}}, "json": {{Name: "parse"}}, "list": {{Name: "join"}},
+		}},
 	}
-	actions := fixUndefinedSymbol(doc.URI, diagAt(1, 1), opts)
-	require.Len(t, actions, 1)
-	assert.Equal(t, "Add (use-package 'string)", actions[0].Title)
-	assert.Len(t, actions[0].Diagnostics, 1)
-
-	assert.Empty(t, fixUndefinedSymbol(doc.URI, diagAt(0, 1), opts), "no undefined symbol there")
-	assert.Empty(t, fixUndefinedSymbol(doc.URI, diagAt(1, 1), referenceAction{content: doc.Content, cfg: cfg}), "no analysis")
+	for name, pkg := range map[string]string{"trim": "string", "parse": "json", "join": "list"} {
+		diag := protocol.Diagnostic{Message: lint.UndefinedSymbolMessage(name)}
+		actions := fixUndefinedSymbol("file:///test.lisp", diag, opts)
+		require.Len(t, actions, 1, name)
+		assert.Equal(t, "Add (use-package '"+pkg+")", actions[0].Title)
+		assert.Equal(t, []protocol.Diagnostic{diag}, actions[0].Diagnostics)
+	}
+	assert.Empty(t, fixUndefinedSymbol("file:///test.lisp", protocol.Diagnostic{Message: "undefined symbol: gone"}, opts))
+	opts.res = nil
+	assert.Empty(t, fixUndefinedSymbol("file:///test.lisp", protocol.Diagnostic{Message: "undefined symbol: join"}, opts))
 }
 
 func TestUsePackageInsertPosition(t *testing.T) {

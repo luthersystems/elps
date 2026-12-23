@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/luthersystems/elps/analysis"
+	"github.com/luthersystems/elps/lint"
 	"github.com/tliron/glsp"
 	protocol "github.com/tliron/glsp/protocol_3_16"
 )
@@ -104,20 +105,19 @@ func (s *Server) textDocumentCodeAction(_ *glsp.Context, params *protocol.CodeAc
 	return actions, nil
 }
 
-// fixUndefinedSymbol creates code actions to add use-package for an undefined
-// symbol.  The name comes from the analysis, by the diagnostic's position, and
-// not from the diagnostic's message, whose wording is for people and can
-// change.
+// fixUndefinedSymbol creates code actions to add use-package for the
+// undefined symbol diag reports.  It is the unresolved name whose message is
+// the diagnostic's: the wording is lint's to choose, so this never takes the
+// message apart.  Position does not identify the name, because names from a
+// macro expansion can share one, hold that of the macro's file, or have none.
 //
-// A diagnostic published before an edit moved the symbol finds nothing here.
-// unresolvedRefActions still offers the fix, without the link to the
-// diagnostic.
+// A diagnostic whose symbol an edit removed finds nothing, and needs no fix.
 func fixUndefinedSymbol(uri string, diag protocol.Diagnostic, opts referenceAction) []protocol.CodeAction {
 	if opts.res == nil || opts.cfg == nil {
 		return nil
 	}
 	for _, ref := range opts.res.Unresolved {
-		if ref.Source != nil && ref.Source.Line > 0 && elpsToLSPPosition(ref.Source) == diag.Range.Start {
+		if lint.UndefinedSymbolMessage(ref.Name) == diag.Message {
 			return usePackageActions(uri, diag.Range, packageAction{symName: ref.Name, content: opts.content, cfg: opts.cfg, diag: &diag})
 		}
 	}
