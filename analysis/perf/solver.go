@@ -82,11 +82,8 @@ func Solve(graph *CallGraph, cfg *Config) ([]*SolvedFunction, []Issue) {
 				continue
 			}
 			// Propagate cost with loop amplification
-			contribution := callee.TotalScore
-			for range edge.Context.LoopDepth {
-				contribution *= cfg.LoopMultiplier
-			}
-			sf.TotalScore += contribution
+			contribution := amplify(callee.TotalScore, cfg.LoopMultiplier, edge.Context.LoopDepth)
+			sf.TotalScore = saturatingAdd(sf.TotalScore, contribution)
 
 			// Propagate scaling order
 			calleeOrder := callee.ScalingOrder + edge.Context.LoopDepth
@@ -223,7 +220,7 @@ func Solve(graph *CallGraph, cfg *Config) ([]*SolvedFunction, []Issue) {
 		// UNKNOWN001: Dynamic dispatch
 		if ruleFilter[UNKNOWN001] {
 			for _, edge := range fn.Calls {
-				if edge.Callee == "<dynamic>" {
+				if edge.Callee == dynamicCallee {
 					issue := Issue{
 						Rule:     UNKNOWN001,
 						Severity: SeverityInfo,
@@ -238,6 +235,8 @@ func Solve(graph *CallGraph, cfg *Config) ([]*SolvedFunction, []Issue) {
 			}
 		}
 	}
+
+	numberFingerprints(issues)
 
 	// Sort issues by file, then line
 	sort.Slice(issues, func(i, j int) bool {
@@ -286,6 +285,23 @@ func fingerprint(issue Issue) string {
 	return hex.EncodeToString(h[:8])
 }
 
+// numberFingerprints makes the fingerprints of issues unique. Several issues
+// of one rule in one function, such as two expensive calls in a loop, start
+// with one fingerprint, and a tool that tracks issues by fingerprint would
+// see one issue. The first keeps its value, so a baseline recorded before
+// this rule still matches; the others hash their occurrence number too.
+func numberFingerprints(issues []Issue) {
+	seen := make(map[string]int, len(issues))
+	for i := range issues {
+		base := issues[i].Fingerprint
+		seen[base]++
+		if n := seen[base]; n > 1 {
+			h := sha256.Sum256(fmt.Appendf(nil, "%s:%d", base, n))
+			issues[i].Fingerprint = hex.EncodeToString(h[:8])
+		}
+	}
+}
+
 // makeRuleFilter returns a set of enabled rules. When rules is empty,
 // all rules are enabled.
 func makeRuleFilter(rules []string) map[RuleID]bool {
@@ -328,10 +344,7 @@ func buildHotPathTrace(name string, graph *CallGraph, solved map[string]*SolvedF
 		bestScore := 0
 		for _, edge := range fn.Calls {
 			if cs := solved[edge.Callee]; cs != nil {
-				score := cs.TotalScore
-				for range edge.Context.LoopDepth {
-					score *= cfg.LoopMultiplier
-				}
+				score := amplify(cs.TotalScore, cfg.LoopMultiplier, edge.Context.LoopDepth)
 				if score > bestScore {
 					bestScore = score
 					bestCallee = edge.Callee
