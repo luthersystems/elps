@@ -629,7 +629,7 @@ func (enc *encoder) encodeDeepValue(v *lisp.LVal, g encodeGuard) error {
 			if entries.IsError() {
 				return lisp.GoError(entries)
 			}
-			if err := checkIntKeyCollisions(entries.Cells); err != nil {
+			if err := checkKeyCollisions(entries.Cells); err != nil {
 				return err
 			}
 			enc.buf.WriteByte('{')
@@ -701,6 +701,18 @@ func (enc *encoder) encodeSortMap(v *lisp.LVal, g encodeGuard) error {
 	if !ok {
 		return enc.encodeSortMapEntries(v, g)
 	}
+	for i := range pairs {
+		if !utf8.ValidString(pairs[i].Key) {
+			keys := make([]string, len(pairs))
+			for j := range pairs {
+				keys[j] = pairs[j].Key
+			}
+			if err = checkEncodedKeys(keys); err != nil {
+				return err
+			}
+			break
+		}
+	}
 	enc.buf.WriteByte('{')
 	for i := range pairs {
 		if i > 0 {
@@ -727,7 +739,7 @@ func (enc *encoder) encodeSortMapEntries(v *lisp.LVal, g encodeGuard) error {
 	if ents.IsError() {
 		return lisp.GoError(ents)
 	}
-	if err = checkIntKeyCollisions(ents.Cells); err != nil {
+	if err = checkKeyCollisions(ents.Cells); err != nil {
 		return err
 	}
 	enc.buf.WriteByte('{')
@@ -765,6 +777,47 @@ func (enc *encoder) encodeMapKey(v *lisp.LVal) error {
 		return invalidKeyTypeError(v.Type)
 	}
 	return invalidKeyTypeError(v.Type)
+}
+
+// checkKeyCollisions refuses a map two keys of which would be written as one
+// member name.  A decoder keeps one member of each name, so writing both
+// would lose an entry without an error.
+func checkKeyCollisions(entries []*lisp.LVal) error {
+	if err := checkIntKeyCollisions(entries); err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if k := e.Cells[0]; k.Type != lisp.LInt && !utf8.ValidString(k.Str) {
+			keys := make([]string, 0, len(entries))
+			for _, e := range entries {
+				if k := e.Cells[0]; k.Type == lisp.LString || k.Type == lisp.LSymbol {
+					keys = append(keys, k.Str)
+				}
+			}
+			return checkEncodedKeys(keys)
+		}
+	}
+	return nil
+}
+
+// checkEncodedKeys refuses keys that differ only in bytes that are not valid
+// UTF-8.  encodeString writes each such byte as U+FFFD, so "\xff" and "\xfe"
+// become one name (luthersystems/elps#1082).  A single key that is not valid
+// UTF-8 is still written, because programs rely on the plain dump accepting
+// any string; :typed true and :canonize true refuse it.  Callers check
+// validity first, so a map of valid keys does not pay for the set.
+func checkEncodedKeys(keys []string) error {
+	written := make(map[string]string, len(keys))
+	for _, key := range keys {
+		// The conversion replaces one byte at a time, as encodeString does.
+		// strings.ToValidUTF8 would replace a run of bytes with one mark.
+		name := string([]rune(key))
+		if other, ok := written[name]; ok {
+			return fmt.Errorf("map keys %q and %q are the same key %q in JSON", other, key, name)
+		}
+		written[name] = key
+	}
+	return nil
 }
 
 // checkIntKeyCollisions refuses a map an int key of which spells the same
