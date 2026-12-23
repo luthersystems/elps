@@ -3279,6 +3279,49 @@ func makeSequenceCap(start, stop, step, limit int) int {
 	return n
 }
 
+// maxSequenceWalk bounds the elements sequenceExceeds counts one by one.  An
+// embedder can set an allocation limit of any size, and the count makes no
+// check for a cancelled context.
+const maxSequenceWalk = 1 << 26
+
+// sequenceExceeds reports whether the range certainly has more than limit
+// elements.  The loop of make-sequence checks the limit at each element, so
+// it built a full limit's worth, about a gigabyte by default, before it
+// refused a huge range (luthersystems/elps#1083).  False means "not known",
+// and leaves the answer to the loop.
+func sequenceExceeds(start, stop, step *LVal, limit int) bool {
+	if start.Type == LInt && step.Type == LInt {
+		if stop.Type == LInt {
+			if start.Int >= stop.Int {
+				return false
+			}
+			// The difference of two ints always fits a uint.
+			span := uint(stop.Int) - uint(start.Int)
+			return (span-1)/uint(step.Int) >= uint(limit)
+		}
+		// The element at index limit, if the ints reach it.  Past the
+		// largest int the loop goes on in floats, where a step can be lost.
+		if step.Int > (math.MaxInt-max(start.Int, 0))/limit {
+			return false
+		}
+		return float64(start.Int+limit*step.Int) < stop.Float
+	}
+	x, end, by := toFloat(start), toFloat(stop), toFloat(step)
+	if estimate := (end - x) / by; !(estimate > float64(limit)) || limit > maxSequenceWalk {
+		return false
+	}
+	// A float step can stop making progress, which is a different error, so
+	// count the elements without storing them.
+	for range limit {
+		next := x + by
+		if !(x < next) || !(next < end) {
+			return false
+		}
+		x = next
+	}
+	return true
+}
+
 func builtinMakeSequence(env *LEnv, args *LVal) *LVal {
 	start, stop := args.Cells[0], args.Cells[1]
 	if !start.IsNumeric() {
@@ -3305,6 +3348,9 @@ func builtinMakeSequence(env *LEnv, args *LVal) *LVal {
 		if !lessNumeric(Float(0), step) {
 			return env.Errorf("third argument is not positive")
 		}
+	}
+	if limit := env.Runtime.MaxAllocBytes(); sequenceExceeds(start, stop, step, limit) {
+		return env.checkAlloc(limit + 1)
 	}
 	list := QExpr(nil)
 	if start.Type == LInt && stop.Type == LInt && step.Type == LInt {

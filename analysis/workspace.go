@@ -465,9 +465,15 @@ func scanFileFull(source []byte, filename string) fileScan {
 	return fileScan{globals: globals, pkgs: pkgs, defs: defs, pkgAll: pkgAll, usePackages: usePackages, preamble: preamble, macroCandidates: hasMacroCandidates(exprs), filePkg: filePkg, firstInPkgLine: firstInPkgLine, recordMethods: fileRecordMethods(source, func() ([]*lisp.LVal, error) { return exprs, nil })}
 }
 
-// extractDefinitions collects top-level definitions from pre-parsed expressions.
+// extractDefinitions collects the definitions of a file from its parsed forms.
+//
+// A defun, defmacro or set inside a let or progn defines a name of the
+// package too, so it reads the nested package forms, as Analyze does for the
+// file itself.  Reading only the outermost forms made every other file see
+// such a name as undefined (luthersystems/elps#1085).
 func extractDefinitions(exprs []*lisp.LVal) []ExternalSymbol {
-	// Collect top-level definitions keyed by package-qualified name so
+	exprs = astutil.PackageForms(exprs)
+	// Collect definitions keyed by package-qualified name so
 	// multi-package files can define the same symbol in different packages.
 	defs := make(map[string]*ExternalSymbol)
 	currentPkg := lisp.DefaultUserPackage
@@ -526,6 +532,7 @@ func definitionKey(pkg, name string) string {
 }
 
 func scanExportedDefinitionKeys(exprs []*lisp.LVal) map[string]bool {
+	exprs = astutil.PackageForms(exprs)
 	exported := make(map[string]bool)
 	currentPkg := lisp.DefaultUserPackage
 	for _, expr := range exprs {

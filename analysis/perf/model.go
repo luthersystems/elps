@@ -75,8 +75,12 @@ type CallEdge struct {
 
 // FunctionSummary holds analysis results for a single function.
 type FunctionSummary struct {
-	// Name is the qualified function name (package:name or just name).
+	// Name is the function name. In the summaries of a CallGraph it is
+	// package:name when functions of several packages share the name.
 	Name string
+	// Package is the package the function is defined in. A file with no
+	// in-package form counts as the default user package.
+	Package string
 	// Source is the location of the function definition.
 	Source *token.Location
 	// File is the source file containing this function.
@@ -137,7 +141,8 @@ type Issue struct {
 	// Details provides additional context (e.g., cycle members, call chain).
 	Details []string
 	// Fingerprint is a stable identifier for this issue across runs,
-	// derived from sha256(file:function:rule)[:16].
+	// derived from sha256(file:function:rule)[:16]. The second and later
+	// issues with the same three also hash their occurrence number.
 	Fingerprint string
 	// Trace is the call chain that explains why this issue was raised.
 	// For PERF001/PERF002, it shows the hot path from caller to expensive leaf.

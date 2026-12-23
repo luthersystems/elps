@@ -27,13 +27,12 @@ func TestScanFilePreservesSyntacticPolicy(t *testing.T) {
 		require.Zero(t, edge.Context.LoopDepth)
 		require.False(t, edge.Context.InLoop)
 	}
-	// Binding lists still look like dynamic calls to this cost heuristic,
-	// and qualified kernel names still look like ordinary named calls.
+	// Qualified kernel names still look like ordinary named calls.
 	require.Equal(t, []string{
-		"<dynamic>", "entry", "init", "body", "callback", "lisp:lambda", "qualified-body",
+		"init", "body", "callback", "lisp:lambda", "qualified-body",
 		"unquote", "ordinary-hole", "<dynamic>", "argument",
 	}, callees)
-	require.Equal(t, 9, summaries[0].LocalCost)
+	require.Equal(t, 8, summaries[0].LocalCost)
 	require.Equal(t, "nested", summaries[1].Name)
 	require.Equal(t, 1, summaries[1].LocalCost)
 	require.Equal(t, "nested-body", summaries[1].Calls[0].Callee)

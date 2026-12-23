@@ -105,6 +105,9 @@ func newHandler(s *Server, e *debugger.Engine) *handler {
 			h.sendStoppedEvent(evt.Reason, bpIDs)
 		case debugger.EventContinued:
 			h.mu.Lock()
+			// The environments belong to the running program again: a late
+			// request must not read them from this goroutine.
+			h.frameEnvs = nil
 			h.varRefs = nil
 			h.nextVarRef = 0
 			h.customVarRefs = nil
@@ -192,6 +195,7 @@ func (h *handler) onInitialize(req *dap.InitializeRequest) {
 	h.initialized = true
 	h.clientSupportsInvalidatedEvent = req.Arguments.SupportsInvalidatedEvent
 	h.mu.Unlock()
+	h.engine.Reconnect()
 
 	resp := &dap.InitializeResponse{}
 	resp.Response = h.newResponse(req.Seq, req.Command)
@@ -316,10 +320,13 @@ func (h *handler) onConfigurationDone(req *dap.ConfigurationDoneRequest) {
 	unannounced := h.engine.PausedUnannounced()
 	h.mu.Unlock()
 	if !alreadySent && unannounced {
-		if clientSet && !clientStopOnEntry {
+		// stopOnEntry is about the entry pause only. A client that
+		// reconnects while the program is paused at a breakpoint must see
+		// that pause, whatever its launch settings say.
+		reason := h.engine.PausedReason()
+		if reason == debugger.StopEntry && clientSet && !clientStopOnEntry {
 			h.engine.Resume()
 		} else {
-			reason := debugger.StopEntry
 			h.sendStoppedEvent(reason, nil)
 		}
 	}
@@ -349,36 +356,35 @@ func (h *handler) onStackTrace(req *dap.StackTraceRequest) {
 	frames := translateStackFrames(env.Runtime.Stack, pausedExpr, h.engine.SourceRoot(), env)
 	resp.Body.TotalFrames = len(frames)
 
-	// Apply paging.
-	start := req.Arguments.StartFrame
-	if start > len(frames) {
-		start = len(frames)
+	// Apply paging. The numbers come from the client, and a panic here ends
+	// the process that hosts the debugger, so both are clamped to the frames
+	// that exist (luthersystems/elps#1090).
+	start := min(max(req.Arguments.StartFrame, 0), len(frames))
+	page := frames[start:]
+	if levels := req.Arguments.Levels; levels > 0 && levels < len(page) {
+		page = page[:levels]
 	}
-	end := len(frames)
-	if req.Arguments.Levels > 0 && start+req.Arguments.Levels < end {
-		end = start + req.Arguments.Levels
-	}
-	resp.Body.StackFrames = frames[start:end]
+	resp.Body.StackFrames = page
 
 	// Cache frame environments for variable inspection.
-	h.cacheFrameEnvs(env)
+	h.cacheFrameEnvs()
 
 	h.send(resp)
 }
 
-// cacheFrameEnvs walks up the env parent chain and maps frame IDs to envs.
+// cacheFrameEnvs maps frame IDs to the environments of the paused stack.
 // Frame IDs must match translateStackFrames: the top stack frame (most
 // recent call) gets Id = len(Stack.Frames), and deeper frames count down
-// to 1. The paused env corresponds to the top frame.
-func (h *handler) cacheFrameEnvs(env *lisp.LEnv) {
+// to 1.
+func (h *handler) cacheFrameEnvs() {
+	envs := h.engine.FrameEnvs()
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.frameEnvs = make(map[int]*lisp.LEnv)
-	nframes := len(env.Runtime.Stack.Frames)
-	current := env
-	for i := nframes; i >= 1 && current != nil; i-- {
-		h.frameEnvs[i] = current
-		current = current.Parent()
+	h.frameEnvs = make(map[int]*lisp.LEnv, len(envs))
+	for i, env := range envs {
+		if env != nil {
+			h.frameEnvs[i+1] = env
+		}
 	}
 }
 
@@ -401,9 +407,9 @@ func (h *handler) onScopes(req *dap.ScopesRequest) {
 	}
 
 	// Add "Macro Expansion" scope when the top frame's paused expression
-	// has macro expansion info.
-	if frameID == 1 {
-		_, pausedExpr := h.engine.PausedState()
+	// has macro expansion info. Frame IDs count up to the top frame.
+	env, pausedExpr := h.engine.PausedState()
+	if env != nil && frameID == len(env.Runtime.Stack.Frames) {
 		if _, ok := pausedExpr.MacroExpansion(); ok {
 			scopes = append(scopes, dap.Scope{
 				Name:               "Macro Expansion",

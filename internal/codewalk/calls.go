@@ -55,3 +55,67 @@ func init() {
 		panic("codewalk: lisp did not inject the call policy")
 	}
 }
+
+// EvaluatedChildren calls fn, in source order, with each child of form that
+// form evaluates. Binding names, formals and clause lists are not passed;
+// the code inside them is. A quoted form, quote and quasiquote have none.
+//
+// It is the one-level counterpart of Calls, for a visitor whose state
+// changes with depth: the performance analyzer raises its loop depth inside
+// a loop form, which Calls gives it no chance to do. Such a visitor must not
+// walk raw cells instead. (let ((total 0)) ...) would then read as a call of
+// total, and a cond clause as a call of its test (luthersystems/elps#1080).
+func EvaluatedChildren(form *lisp.LVal, fn func(child *lisp.LVal)) {
+	if form == nil || form.Type != lisp.LSExpr || form.IsQuoted() || len(form.Cells) == 0 {
+		return
+	}
+	op, policy := syntaxCall(form.Cells[0])
+	if op == OpQuote || op == OpQuasiquote {
+		return
+	}
+	if policy == nil {
+		for _, child := range form.Cells {
+			fn(child)
+		}
+		return
+	}
+	if policy.BindingStart > 0 && len(form.Cells) > 1 && form.Cells[1].Type == lisp.LSExpr {
+		for _, binding := range form.Cells[1].Cells {
+			evaluatedEntry(binding, policy.BindingStart, policy.Patterns, fn)
+		}
+	}
+	start := min(policy.CallsStart, len(form.Cells))
+	if !policy.Clauses {
+		for _, child := range form.Cells[start:] {
+			fn(child)
+		}
+		return
+	}
+	// Cells before the clauses (match's value) are code.
+	first := min(max(1, policy.CallsStart), len(form.Cells))
+	for _, child := range form.Cells[1:first] {
+		fn(child)
+	}
+	skip := 0
+	if policy.Patterns {
+		skip = 1
+	}
+	for _, clause := range form.Cells[first:] {
+		evaluatedEntry(clause, skip, policy.Patterns, fn)
+	}
+}
+
+// evaluatedEntry calls fn with the code in one binding or clause: the type
+// expressions of a match pattern in its first cell, then the cells at start
+// and after.
+func evaluatedEntry(entry *lisp.LVal, start int, patterns bool, fn func(*lisp.LVal)) {
+	if entry.Type != lisp.LSExpr {
+		return
+	}
+	if patterns && len(entry.Cells) > 0 {
+		patternCode(entry.Cells[0], fn)
+	}
+	for _, child := range entry.Cells[min(start, len(entry.Cells)):] {
+		fn(child)
+	}
+}
