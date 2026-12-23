@@ -88,3 +88,21 @@ func TestWorkspaceScan_HiddenDefinitionIsNotGenerated(t *testing.T) {
 	assert.Zero(t, count["leaked"])
 	assert.Zero(t, count["leaked-var"])
 }
+
+// Code that runs only when it is called, or only under the test runner, is
+// found in every form that can hold it.
+func TestScanFileFull_FormsThatDoNotRunAtLoad(t *testing.T) {
+	for _, src := range []string{
+		"(lisp:defun reset () (set 'cache 1))",
+		"(labels ((reset () (set 'cache 1))) (register reset))",
+		"(flet ((reset () (set 'cache 1))) (register reset))",
+		"(register (lambda () (set 'cache 1)))",
+		"(let ((n 1)) (test \"t\" (set 'cache n) (export 'cache)))",
+	} {
+		scan := scanFileFull([]byte(src+"\n(set 'cache 0)"), "lib.lisp")
+		require.Len(t, scan.defs, 1, src)
+		assert.Equal(t, 2, scan.defs[0].Source.Line, src)
+		assert.Len(t, scan.hiddenDefs, 1, src)
+		assert.Empty(t, scan.globals, src)
+	}
+}

@@ -166,7 +166,7 @@ func TestAnalyze_FingerprintsAreUnique(t *testing.T) {
 func TestAnalyze_ImportedNameInTwoPackages(t *testing.T) {
 	const defs = `
 (in-package 'app)
-(export 'save)
+(progn (export 'save))
 (defun save (x) (map 'list (lambda (y) (db-put y)) x))
 (in-package 'store)
 (export 'save)

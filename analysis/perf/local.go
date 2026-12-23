@@ -43,7 +43,7 @@ func newPackageTable() *packageTable {
 
 // add records a top-level package form of pkg.
 func (t *packageTable) add(pkg string, expr *lisp.LVal) {
-	if expr.IsQuoted() || astutil.ArgCount(expr) < 1 {
+	if expr.Type != lisp.LSExpr || expr.IsQuoted() {
 		return
 	}
 	switch astutil.HeadSymbol(expr) {
@@ -53,9 +53,14 @@ func (t *packageTable) add(pkg string, expr *lisp.LVal) {
 				t.imports[pkg] = append(t.imports[pkg], name)
 			}
 		}
-	case "export", "lisp:export":
-		for _, name := range astutil.ExportNames(expr.Cells[1:]) {
-			t.exports[definition{pkg: pkg, name: name}] = true
+	}
+	// An export inside a progn or let exports from the package too.
+	for _, form := range astutil.PackageForms([]*lisp.LVal{expr}) {
+		switch astutil.HeadSymbol(form) {
+		case "export", "lisp:export":
+			for _, name := range astutil.ExportNames(form.Cells[1:]) {
+				t.exports[definition{pkg: pkg, name: name}] = true
+			}
 		}
 	}
 }

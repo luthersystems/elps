@@ -16,6 +16,7 @@ package debugger
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -634,7 +635,7 @@ func (e *Engine) OnEval(env *lisp.LEnv, expr *lisp.LVal) bool {
 	e.evalCount.Add(1)
 
 	e.mu.Lock()
-	if e.evaluatingCondition {
+	if e.evaluatingCondition || e.disconnected {
 		e.mu.Unlock()
 		return false
 	}
@@ -874,6 +875,25 @@ func (e *Engine) SetFunctionBreakpoints(names []string) []string {
 	return result
 }
 
+// SaveBreakpoints returns a function that puts the line, function and
+// exception breakpoints back as they are now. A server calls it before a
+// client changes them. The engine keeps one set for the embedder and the
+// clients, so this is how a client's breakpoints end with its connection and
+// those of the embedder survive it. What the embedder changes in between is
+// put back too.
+func (e *Engine) SaveBreakpoints() func() {
+	restoreStore := e.breakpoints.save()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	saved := maps.Clone(e.funBreakpoints)
+	return func() {
+		restoreStore()
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		e.funBreakpoints = saved
+	}
+}
+
 // OnFunEntry implements lisp.Debugger. Checks function breakpoints and
 // step-in targets (smart step-into), and records the call for FrameEnvs.
 //
@@ -886,7 +906,9 @@ func (e *Engine) OnFunEntry(env *lisp.LEnv, fun *lisp.LVal, fenv *lisp.LEnv) {
 		return
 	}
 	e.mu.Lock()
-	if e.evaluatingCondition {
+	if e.evaluatingCondition || e.disconnected {
+		// disconnected: the caller's IsEnabled check came just before
+		// Disconnect. A pause requested here would wait for the next client.
 		e.mu.Unlock()
 		return
 	}
@@ -1200,19 +1222,14 @@ func (e *Engine) Disconnect() {
 // accepted and never hit (luthersystems/elps#1089). An engine that the
 // embedder disabled, or never enabled, stays as it is.
 //
-// It also drops the unfinished step and pause request of the client before it,
-// which would stop the program for a client that asked for neither.
-// Breakpoints stay, because the embedder may have set them: a server removes
-// the ones its client set.
+// It also drops the unfinished step of the client before it, which would stop
+// the program for a client that did not ask for it. Breakpoints stay, because
+// the embedder may have set them: see SaveBreakpoints. A pause that the
+// embedder requested while no client was connected stays too.
 func (e *Engine) Reconnect() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.disconnected {
-		// Disconnect cleared these, but a hook that was already past its
-		// IsEnabled check can have set them since.
-		e.pauseRequested = false
-		e.pauseReason = ""
-		e.stoppedOnEntry = false
 		e.lastContinuedKey = ""
 		e.dropStep = true
 		e.enabled = true

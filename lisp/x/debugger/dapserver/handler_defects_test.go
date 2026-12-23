@@ -333,6 +333,7 @@ func TestDAPServer_ReconnectWhilePaused(t *testing.T) {
 	// The client drops: no disconnect request, so the program stays paused.
 	require.NoError(t, first.client.Close())
 	<-done
+	assert.Empty(t, e.Breakpoints().All(), "nobody is left to resume the program at them")
 
 	second, _ := connect(t, srv, e)
 	// stopOnEntry false asks to run past the entry pause, not this one.
@@ -382,9 +383,13 @@ func TestDAPServer_NextClientStartsClean(t *testing.T) {
 	e := debugger.New()
 	e.Enable()
 	srv := New(e)
-	e.Breakpoints().Set("host.lisp", 7, "")
+	// The host's own breakpoints, one of them in a file the client uses too.
+	e.Breakpoints().Set("test", 70, "")
+	e.Breakpoints().SetExceptionBreak(debugger.ExceptionBreakAll)
 	first, done := connect(t, srv, e)
 	first.breakAt(1, 4)
+	first.send(&dap.SetExceptionBreakpointsRequest{Request: first.request("setExceptionBreakpoints")})
+	first.read() // SetExceptionBreakpointsResponse
 	first.send(&dap.SetFunctionBreakpointsRequest{
 		Request:   first.request("setFunctionBreakpoints"),
 		Arguments: dap.SetFunctionBreakpointsArguments{Breakpoints: []dap.FunctionBreakpoint{{Name: "h"}}},
@@ -408,7 +413,8 @@ func TestDAPServer_NextClientStartsClean(t *testing.T) {
 	second.configDone()
 	kept := e.Breakpoints().All()
 	require.Len(t, kept, 1, "the breakpoint that the host set must stay")
-	assert.Equal(t, 7, kept[0].Line)
+	assert.Equal(t, 70, kept[0].Line)
+	assert.Equal(t, debugger.ExceptionBreakAll, e.Breakpoints().ExceptionBreak())
 	gate.Release()
 	second.startRead()
 	select {
@@ -419,4 +425,24 @@ func TestDAPServer_NextClientStartsClean(t *testing.T) {
 	case <-time.After(debugEventBackstop):
 		t.Fatal("the program did not finish")
 	}
+}
+
+// The host may ask for a pause while no client is connected, to stop for the
+// next one.
+func TestDAPServer_HostPauseWaitsForTheNextClient(t *testing.T) {
+	t.Parallel()
+	e := debugger.New()
+	e.Enable()
+	srv := New(e)
+	first, done := connect(t, srv, e)
+	first.disconnect()
+	<-done
+	e.RequestPause()
+	second, _ := connect(t, srv, e)
+	second.configDone()
+	_, result := second.run("(+ 1 1)")
+	assert.Equal(t, "pause", second.waitStopped().Body.Reason)
+	second.continueExec()
+	second.continueUntilResult(result)
+	second.disconnect()
 }

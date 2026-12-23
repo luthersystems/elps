@@ -492,8 +492,7 @@ func extractDefinitions(exprs []*lisp.LVal) ([]ExternalSymbol, []ExternalSymbol)
 	currentPkg := lisp.DefaultUserPackage
 
 	collect := func(root *lisp.LVal) {
-		inTest := testforms.Name(astutil.HeadSymbol(root)) != ""
-		deferred := deferredForms(root)
+		timing := timingOf(root)
 		for _, expr := range astutil.PackageForms([]*lisp.LVal{root}) {
 			if expr.Type != lisp.LSExpr || expr.IsQuoted() || len(expr.Cells) == 0 {
 				continue
@@ -517,13 +516,13 @@ func extractDefinitions(exprs []*lisp.LVal) ([]ExternalSymbol, []ExternalSymbol)
 				continue
 			}
 			sym.Package = currentPkg
-			if inTest {
+			if timing.test[expr] {
 				hidden = append(hidden, *sym)
 				continue
 			}
 			key := definitionKey(sym.Package, sym.Name)
 			isSet := sym.Kind == SymVariable
-			next := ranked{sym: sym, rank: definitionRank(isSet, deferred[expr])}
+			next := ranked{sym: sym, rank: definitionRank(isSet, timing.deferred[expr])}
 			if prev, ok := seen[key]; ok {
 				// Of two equal definitions the last one is in force once the
 				// file is loaded. A second set only gives the variable a new
@@ -573,47 +572,71 @@ func definitionRank(isSet, deferred bool) int {
 	return rank
 }
 
-// deferredForms returns the package forms in root that do not run when the
-// file is loaded, because they are in the body of a function or macro. The
-// body of a let or progn does run then.
-func deferredForms(root *lisp.LVal) map[*lisp.LVal]bool {
-	deferred := make(map[*lisp.LVal]bool)
+// formTiming tells which of a form's nested package forms do not run when the
+// file is loaded.
+type formTiming struct {
+	// deferred are those in the body of a function or macro.
+	deferred map[*lisp.LVal]bool
+	// test are those in the body of a test, which only the test runner runs:
+	// they define and export nothing for the program.
+	test map[*lisp.LVal]bool
+}
+
+// timingOf reads the timing of the package forms in root. The body of a let
+// or progn runs at load, so its forms are in neither set.
+func timingOf(root *lisp.LVal) formTiming {
+	t := formTiming{deferred: make(map[*lisp.LVal]bool), test: make(map[*lisp.LVal]bool)}
+	mark := func(set map[*lisp.LVal]bool, body []*lisp.LVal) {
+		for _, form := range astutil.PackageForms(body) {
+			set[form] = true
+		}
+	}
 	codewalk.Syntax(root, codewalk.SyntaxContext{Parent: nil, Depth: 0}, func(node, _ *lisp.LVal, op string, _ int) bool {
-		if node.Type != lisp.LSExpr || node.IsQuoted() || op != astutil.HeadSymbol(node) {
+		if node.Type != lisp.LSExpr || node.IsQuoted() || len(node.Cells) == 0 {
 			return true
 		}
+		if testforms.Name(astutil.HeadSymbol(node)) != "" {
+			mark(t.test, node.Cells[1:])
+			return false
+		}
 		switch op {
-		case codewalk.OpDefun, codewalk.OpDefmacro, codewalk.OpLambda:
-			for _, form := range astutil.PackageForms([]*lisp.LVal{node}) {
-				if form != node {
-					deferred[form] = true
+		case codewalk.OpDefun, codewalk.OpDefmacro, codewalk.OpLambda, codewalk.OpExpr:
+			mark(t.deferred, node.Cells[1:])
+			return false
+		case codewalk.OpFlet, codewalk.OpLabels, codewalk.OpMacrolet:
+			if len(node.Cells) > 1 {
+				for _, binding := range node.Cells[1].Cells {
+					if len(binding.Cells) > 2 {
+						mark(t.deferred, binding.Cells[2:])
+					}
 				}
 			}
-			return false
 		}
 		return true
 	})
-	return deferred
+	return t
 }
 
 func definitionKey(pkg, name string) string {
 	return pkg + "\x00" + name
 }
 
-// withoutTests leaves out the test forms. Only the test runner runs the body
-// of a test, so an export there does not reach another file.
-func withoutTests(exprs []*lisp.LVal) []*lisp.LVal {
-	program := make([]*lisp.LVal, 0, len(exprs))
-	for _, expr := range exprs {
-		if testforms.Name(astutil.HeadSymbol(expr)) == "" {
-			program = append(program, expr)
+// programForms returns the package forms of a file that are not in a test.
+func programForms(exprs []*lisp.LVal) []*lisp.LVal {
+	var forms []*lisp.LVal
+	for _, root := range exprs {
+		timing := timingOf(root)
+		for _, form := range astutil.PackageForms([]*lisp.LVal{root}) {
+			if !timing.test[form] {
+				forms = append(forms, form)
+			}
 		}
 	}
-	return program
+	return forms
 }
 
 func scanExportedDefinitionKeys(exprs []*lisp.LVal) map[string]bool {
-	exprs = astutil.PackageForms(withoutTests(exprs))
+	exprs = programForms(exprs)
 	exported := make(map[string]bool)
 	currentPkg := lisp.DefaultUserPackage
 	for _, expr := range exprs {

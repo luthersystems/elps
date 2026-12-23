@@ -79,11 +79,10 @@ type handler struct {
 	// support for the InvalidatedEvent in its InitializeRequestArguments.
 	clientSupportsInvalidatedEvent bool
 
-	// clientBreakpoints removes, by kind, the breakpoints this client set.
-	// The store is shared with the embedder and with later clients, so
-	// onDisconnect must not clear all of it, nor leave it as it is. Only the
-	// message loop uses the map.
-	clientBreakpoints map[string]func()
+	// restoreBreakpoints puts back the breakpoints from before this client's
+	// first change, or is nil if it changed none. Only the message loop uses
+	// it.
+	restoreBreakpoints func()
 }
 
 type stepInTargetInfo struct {
@@ -96,8 +95,6 @@ func newHandler(s *Server, e *debugger.Engine) *handler {
 		server:       s,
 		engine:       e,
 		skipBuiltins: true,
-
-		clientBreakpoints: make(map[string]func()),
 	}
 	// Wire the engine's event callback to forward events to the DAP client.
 	e.SetEventCallback(func(evt debugger.Event) {
@@ -236,6 +233,23 @@ func (h *handler) onInitialize(req *dap.InitializeRequest) {
 	})
 }
 
+// saveBreakpoints runs before each change this client makes to breakpoints.
+func (h *handler) saveBreakpoints() {
+	if h.restoreBreakpoints == nil {
+		h.restoreBreakpoints = h.engine.SaveBreakpoints()
+	}
+}
+
+// dropBreakpoints ends the breakpoints of this client. It runs when the
+// client disconnects and also when its connection is lost: nobody is left to
+// resume the program at them, and the next client cannot see them.
+func (h *handler) dropBreakpoints() {
+	if h.restoreBreakpoints != nil {
+		h.restoreBreakpoints()
+		h.restoreBreakpoints = nil
+	}
+}
+
 func (h *handler) onSetBreakpoints(req *dap.SetBreakpointsRequest) {
 	file := req.Arguments.Source.Path
 	if file == "" {
@@ -252,8 +266,8 @@ func (h *handler) onSetBreakpoints(req *dap.SetBreakpointsRequest) {
 		}
 	}
 
+	h.saveBreakpoints()
 	bps := h.engine.Breakpoints().SetForFileSpecs(file, specs)
-	h.clientBreakpoints["file "+file] = func() { h.engine.Breakpoints().ClearFile(file) }
 
 	resp := &dap.SetBreakpointsResponse{}
 	resp.Response = h.newResponse(req.Seq, req.Command)
@@ -267,8 +281,8 @@ func (h *handler) onSetFunctionBreakpoints(req *dap.SetFunctionBreakpointsReques
 		names[i] = fb.Name
 	}
 
+	h.saveBreakpoints()
 	set := h.engine.SetFunctionBreakpoints(names)
-	h.clientBreakpoints["function"] = func() { h.engine.SetFunctionBreakpoints(nil) }
 
 	resp := &dap.SetFunctionBreakpointsResponse{}
 	resp.Response = h.newResponse(req.Seq, req.Command)
@@ -291,10 +305,8 @@ func (h *handler) onSetExceptionBreakpoints(req *dap.SetExceptionBreakpointsRequ
 			mode = debugger.ExceptionBreakAll
 		}
 	}
+	h.saveBreakpoints()
 	h.engine.Breakpoints().SetExceptionBreak(mode)
-	h.clientBreakpoints["exception"] = func() {
-		h.engine.Breakpoints().SetExceptionBreak(debugger.ExceptionBreakNever)
-	}
 
 	resp := &dap.SetExceptionBreakpointsResponse{}
 	resp.Response = h.newResponse(req.Seq, req.Command)
@@ -1127,10 +1139,7 @@ func (h *handler) onDisconnect(req *dap.DisconnectRequest) {
 	resp.Response = h.newResponse(req.Seq, req.Command)
 	h.send(resp)
 
-	// The next client never asked for the breakpoints of this one.
-	for _, remove := range h.clientBreakpoints {
-		remove()
-	}
+	h.dropBreakpoints()
 	h.engine.Disconnect()
 
 	h.sendTerminatedEvent()
