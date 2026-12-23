@@ -240,7 +240,7 @@ func (w *WorkspaceScan) WithGeneratedDefinitions(cfg *Config, paths []string, re
 				if !ok {
 					continue
 				}
-				found[k] = fileGeneratedDefinitions(source, w.paths[i], &fileCfg, w.results[i].allDefs)
+				found[k] = fileGeneratedDefinitions(source, w.paths[i], &fileCfg, slices.Concat(w.results[i].allDefs, w.results[i].hiddenDefs))
 			}
 		}()
 	}
