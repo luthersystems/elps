@@ -609,6 +609,9 @@ It does not report:
   with `use-package`. Without `--workspace` the linter sees only the file and
   the standard library, so it may report a call of a function that another
   file defines under a builtin's name
+- arguments of a macro the program defines, which may use them as data. The
+  body of a macro named `def...` is checked. Without `--workspace` the linter
+  cannot tell that a macro from another file is one
 - code in a `benchmark`, which computes values only to time them
 - top-level forms, whose value a REPL shows
 - builtins of packages other than `lisp`, whose classes the linter does not

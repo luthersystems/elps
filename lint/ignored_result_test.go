@@ -49,6 +49,7 @@ func TestIgnoredResult_Positive(t *testing.T) {
 		`(defconst total (+ 1 2) "Doc.") (defun f (m) (+ m 1) m)`,
 		`(defun g (m k) (default m (get k m))) (defun f (m k) (get m k) m)`,
 		`(defun get (a b) (lisp:get a b)) (defun f (m) (lisp:get m "k") m)`,
+		`(defmacro def-route (name args &rest body) (quasiquote (defun (unquote name) (unquote args) (unquote-splicing body)))) (def-route "x" (m) (when m (get m "k") 1))`,
 		`(g (lambda (m) (append 'vector m 1) m))`,
 	} {
 		diags := lintCheck(t, AnalyzerIgnoredResult, src)
@@ -102,6 +103,12 @@ func TestIgnoredResult_Negative(t *testing.T) {
 		`(use-package "s") (set 'v (make-validator "x" sorted-map (when "a" (not (in "x")) "b" (positive))))`,
 		`(use-package 'math 's) (set 'v (make-validator "x" sorted-map (when "a" (not (in "x")) "b" (positive))))`,
 		`(defun f (m) (lisp:macrolet ((first (x) (quasiquote (g (unquote x))))) (when m (first m) 1)))`,
+		`(defmacro for-each (b &rest body) (g b body)) (for-each (first fs) (progn (first 1) 2))`,
+		`(defmacro query (x) (g x)) (query (when active (= status "x") (> age 3)))`,
+		`(let ([r (s:make-record "c" (s:method visit (self first) (when first (first self) 2)))]) r)`,
+		`(cond [m (set 'rest (lambda (x) (g x)))]) (defun f (m) (rest m) m)`,
+		`(lisp:deftype pt2 (second y) (progn (second y) (sorted-map "a" y)))`,
+		`(testing:test-let "x" ((keys (lambda (x) x))) (progn (keys 1) 2))`,
 		`(set! first (lambda (x) (g x))) (defun f (m) (first m) m)`,
 		`(set (quote first) (lambda (x) (g x))) (defun f (m) (first m) m)`,
 		`(defhandler save (first m) (when m (first m) 1))`,
@@ -121,6 +128,22 @@ func TestIgnoredResult_Negative(t *testing.T) {
 func TestIgnoredResult_Nolint(t *testing.T) {
 	assertNoDiags(t, lintCheck(t, AnalyzerIgnoredResult,
 		"(defun f (m)\n  (nth m 3) ; nolint:ignored-result\n  m)"))
+}
+
+func TestIgnoredResult_NoSemanticConfig(t *testing.T) {
+	l := &Linter{Analyzers: []*Analyzer{AnalyzerIgnoredResult}}
+	diags, err := l.LintFileWithAnalysis([]byte(`(use-package 's) (set 'v (make-validator "x" sorted-map (when "a" (not (in "x")) "b" (positive))))`), "a.lisp", nil)
+	require.NoError(t, err)
+	assert.Empty(t, diags)
+}
+
+func TestIgnoredResult_AppendNote(t *testing.T) {
+	list := lintCheck(t, AnalyzerIgnoredResult, `(defun f (m) (append 'list m 1) m)`)
+	require.Len(t, list, 1)
+	assert.NotContains(t, list[0].Notes[0], "append!")
+	vector := lintCheck(t, AnalyzerIgnoredResult, `(defun f (m) (append 'vector m 1) m)`)
+	require.Len(t, vector, 1)
+	assert.Contains(t, vector[0].Notes[0], "append!")
 }
 
 func TestIgnoredResult_Notes(t *testing.T) {

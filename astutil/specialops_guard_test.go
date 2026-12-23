@@ -28,6 +28,7 @@ var specialOpAllowlist = map[string]string{
 	"lint/ignored_result.go:ignoresOnPurpose":                   "names the forms the check skips whole; the walker decides scopes and syntax",
 	"lint/ignored_result.go:programNames":                       "reads the names a file defines, qualified and def-like spellings included, which the walker does not report as definitions",
 	"lint/ignored_result.go:bindsUnseen":                        "names the qualified spellings the walker does not bind",
+	"lint/ignored_result.go:defLike":                            "excludes default from the def... spelling of a definition; dispatches nothing",
 	"lint/ignored_result.go:ignoresChild":                       "says which child values a core form throws away, which CodeWalker does not model",
 	"lint/ignored_result.go:eachChild":                          "steps over cond clauses and let bindings to say which child values are thrown away",
 	"lint/ignored_result.go:bindsFirst":                         "names the forms whose first argument is a binding list, for eachChild",

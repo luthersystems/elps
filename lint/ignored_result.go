@@ -51,11 +51,19 @@ var AnalyzerIgnoredResult = &Analyzer{
 		if !found {
 			return nil
 		}
-		own := programNames(pass)
+		own, macro := programNames(pass)
 		ignored := make(map[*lisp.LVal]bool)
 		walkScoped(pass.Exprs, nil, nil, func(n *codewalk.Node, local bool, _ *lexScope) bool {
-			if n.Event != lisp.WalkForm || local {
+			if n.Event != lisp.WalkForm {
 				return true
+			}
+			// A macro may use its arguments as data, or bind names around
+			// them: a when inside (query (when a b)) need not be the core
+			// form.  A local head may be a macrolet's.  A def-like macro
+			// is followed, since its arguments are a body.
+			head := HeadSymbol(n.Node)
+			if local || macro(head) && !defLike(head) {
+				return false
 			}
 			if ignoresOnPurpose(n.Node) || bindsUnseen(n.Node) {
 				return false
@@ -66,7 +74,7 @@ var AnalyzerIgnoredResult = &Analyzer{
 			// A program's own when may use every value it is given.
 			name := mutationHead(n.Node)
 			// lisp:when is always the core form.
-			if !strings.HasPrefix(HeadSymbol(n.Node), "lisp:") && own(name) {
+			if !strings.HasPrefix(head, "lisp:") && own(name) {
 				return true
 			}
 			eachChild(n.Node, name, ignored[n.Node], func(c *lisp.LVal, unused bool) bool {
@@ -85,7 +93,7 @@ var AnalyzerIgnoredResult = &Analyzer{
 				EndPos:  endPosFromNode(src),
 				Notes:   []string{name + " returns a new value and changes nothing; use the result or remove the call"},
 			}
-			if m := name + "!"; mutatingBuiltins[m] != 0 {
+			if m := name + "!"; mutatingBuiltins[m] != 0 && !appendsList(name, n.Node) {
 				d.Notes = []string{name + " returns a changed copy; use the result, or " + m + " to change the value in place"}
 			}
 			if hasCallArgument(n.Node) {
@@ -129,33 +137,38 @@ func ignoresOnPurpose(v *lisp.LVal) bool {
 	return false
 }
 
-// programNames returns a function that reports whether the program gives
-// name a meaning of its own, so that a call of it is not the builtin.
+// programNames returns two functions.  own reports whether the program gives
+// name a meaning of its own, so that a call of it is not the builtin.  macro
+// reports whether the program defines name as a macro.
 //
 // The syntax of the file answers for definitions in it, with or without
 // semantic analysis.  The analysis answers for other files and for packages
-// use-package imports, Go ones included.  Without it only the exports of the
-// standard library are known.
+// use-package imports, Go ones included.  The exports of the standard
+// library are always known, since an analysis may run without them.
 //
 // Each answer leans towards yes: a definition in any package counts, and so
 // does a parameter of any def-like form.  That can miss a finding, which
 // costs less than advice to delete a call that does something.
-func programNames(pass *Pass) func(name string) bool {
-	names := make(map[string]bool)
-	walkEvaluatedSExprs(pass.Exprs, func(form *lisp.LVal) {
-		if ArgCount(form) < 1 {
-			return
+func programNames(pass *Pass) (func(name string) bool, func(name string) bool) {
+	names, macros := make(map[string]bool), make(map[string]bool)
+	// It reads quoted lists too, since brackets parse as one.  A name found
+	// in real data only silences the check for that name.
+	visit := func(form, _ *lisp.LVal, _ string, _ int) bool {
+		if form.Type != lisp.LSExpr || ArgCount(form) < 1 {
+			return true
 		}
 		head, target := HeadSymbol(form), form.Cells[1]
 		op := bareName(head)
 		switch {
-		case op == "default": // reads like a definition, and defines nothing
-		case op == "set", op == "set!", strings.HasPrefix(op, "def"), head == "s:method":
+		case op == "set", op == "set!", defLike(head), head == "s:method":
 			if target.Type == lisp.LSExpr && len(target.Cells) == 2 && target.Cells[0].IsSymbol("quote") {
 				target = target.Cells[1]
 			}
 			if target.Type == lisp.LSymbol {
 				names[bareName(target.Str)] = true
+				if op == "defmacro" {
+					macros[bareName(target.Str)] = true
+				}
 			}
 			switch head {
 			case "set", "set!", "defconst", "deftype", "lisp:set", "lisp:set!", "lisp:defconst", "lisp:deftype":
@@ -165,7 +178,7 @@ func programNames(pass *Pass) func(name string) bool {
 			default:
 				addParameters(form, names)
 			}
-		case op == "use-package" && pass.Semantics == nil:
+		case op == "use-package":
 			for _, arg := range form.Cells[1:] {
 				pkg, _ := packageLiteralArg(arg, nil, nil)
 				for _, ext := range stdlibExports()[pkg.Str] {
@@ -173,19 +186,59 @@ func programNames(pass *Pass) func(name string) bool {
 				}
 			}
 		}
-	})
-	return func(name string) bool {
-		own, known := names[name]
-		if known || pass.Semantics == nil || pass.Semantics.RootScope == nil {
-			return own
-		}
-		for _, sym := range pass.Semantics.RootScope.LookupAllLocal(name) {
-			core := sym.Package == lisp.DefaultLangPackage || sym.Package == "" && sym.Source == nil
-			own = own || !core
-		}
-		names[name] = own
-		return own
+		return true
 	}
+	for _, e := range pass.Exprs {
+		codewalk.Syntax(e, codewalk.SyntaxContext{}, visit)
+	}
+	// resolved adds what the analysis knows of name, once per name.
+	resolved := make(map[string]bool)
+	resolve := func(name string) {
+		if resolved[name] || pass.Semantics == nil || pass.Semantics.RootScope == nil {
+			return
+		}
+		resolved[name] = true
+		for _, sym := range pass.Semantics.RootScope.LookupAllLocal(name) {
+			if sym.Package == lisp.DefaultLangPackage || sym.Package == "" && sym.Source == nil {
+				continue // the builtin itself
+			}
+			names[name] = true
+			if sym.Kind == analysis.SymMacro {
+				macros[name] = true
+			}
+		}
+	}
+	own := func(name string) bool {
+		resolve(name)
+		return names[name]
+	}
+	macro := func(name string) bool {
+		if strings.HasPrefix(name, "lisp:") {
+			return false
+		}
+		name = bareName(name)
+		resolve(name)
+		return macros[name]
+	}
+	return own, macro
+}
+
+// defLike reports whether head names a form that defines something, by the
+// usual spelling: defun, s:defmethod, or a program's own defhandler or
+// def-route.  default only reads like one.
+func defLike(head string) bool {
+	op := bareName(head)
+	return strings.HasPrefix(op, "def") && op != "default"
+}
+
+// appendsList reports whether form is an append that builds a list.  append!
+// takes only a vector, so it is no replacement.
+func appendsList(name string, form *lisp.LVal) bool {
+	if name != "append" || len(form.Cells) < 2 {
+		return false
+	}
+	kind, _ := quotedName(form.Cells[1])
+	return kind != "vector"
 }
 
 // stdlibExports returns what each standard library package exports.  The s
@@ -233,7 +286,8 @@ func bareName(name string) string {
 // spelling is rare, so the check skips the form.
 func bindsUnseen(form *lisp.LVal) bool {
 	switch HeadSymbol(form) {
-	case "lisp:defun", "lisp:defmacro", "lisp:macrolet", "lisp:dotimes":
+	case "lisp:defun", "lisp:defmacro", "lisp:deftype", "lisp:macrolet", "lisp:dotimes",
+		"testing:test-let", "testing:test-let*":
 		return true
 	}
 	return false
