@@ -28,8 +28,8 @@ func Analyze(exprs []*lisp.LVal, filename string, cfg *Config) *Result {
 	if cfg == nil {
 		cfg = DefaultConfig()
 	}
-	summaries := ScanFile(exprs, filename, cfg)
-	graph := BuildGraph(summaries)
+	packages := newPackageTable()
+	graph := buildGraph(scanFile(exprs, filename, cfg, packages), packages)
 	solved, issues := Solve(graph, cfg)
 	return &Result{
 		Solved: solved,
@@ -46,6 +46,7 @@ func AnalyzeFiles(files []string, cfg *Config) (*Result, error) {
 	}
 
 	var allSummaries []*FunctionSummary
+	packages := newPackageTable()
 	for _, path := range files {
 		data, err := os.ReadFile(path) //nolint:gosec // analyzer reads user-specified files
 		if err != nil {
@@ -59,11 +60,11 @@ func AnalyzeFiles(files []string, cfg *Config) (*Result, error) {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
 
-		summaries := ScanFile(exprs, path, cfg)
+		summaries := scanFile(exprs, path, cfg, packages)
 		allSummaries = append(allSummaries, summaries...)
 	}
 
-	graph := BuildGraph(allSummaries)
+	graph := buildGraph(allSummaries, packages)
 	solved, issues := Solve(graph, cfg)
 	return &Result{
 		Solved: solved,

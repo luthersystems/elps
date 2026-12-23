@@ -382,6 +382,7 @@ func TestDAPServer_NextClientStartsClean(t *testing.T) {
 	e := debugger.New()
 	e.Enable()
 	srv := New(e)
+	e.Breakpoints().Set("host.lisp", 7, "")
 	first, done := connect(t, srv, e)
 	first.breakAt(1, 4)
 	first.send(&dap.SetFunctionBreakpointsRequest{
@@ -405,6 +406,9 @@ func TestDAPServer_NextClientStartsClean(t *testing.T) {
 
 	second, _ := connect(t, srv, e)
 	second.configDone()
+	kept := e.Breakpoints().All()
+	require.Len(t, kept, 1, "the breakpoint that the host set must stay")
+	assert.Equal(t, 7, kept[0].Line)
 	gate.Release()
 	second.startRead()
 	select {

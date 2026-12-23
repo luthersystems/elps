@@ -186,14 +186,6 @@ func NewBreakpointStore() *BreakpointStore {
 	}
 }
 
-// reset removes every breakpoint and the exception mode. IDs are not reused.
-func (s *BreakpointStore) reset() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	clear(s.byKey)
-	s.exceptionBreak = ExceptionBreakNever
-}
-
 // Set adds or replaces a breakpoint at the given file:line. Returns the
 // breakpoint with its assigned ID.
 func (s *BreakpointStore) Set(file string, line int, condition string) *Breakpoint {

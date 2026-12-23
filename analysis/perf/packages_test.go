@@ -5,6 +5,8 @@ package perf
 import (
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -164,8 +166,12 @@ func TestAnalyze_FingerprintsAreUnique(t *testing.T) {
 func TestAnalyze_ImportedNameInTwoPackages(t *testing.T) {
 	const defs = `
 (in-package 'app)
+(export 'save)
 (defun save (x) (map 'list (lambda (y) (db-put y)) x))
 (in-package 'store)
+(export 'save)
+(defun save (x) x)
+(in-package 'private)
 (defun save (x) x)
 (in-package 'web)
 %s
@@ -175,10 +181,33 @@ func TestAnalyze_ImportedNameInTwoPackages(t *testing.T) {
 		"(use-package 'store)": "store:save",
 		"":                     "save",
 		"(use-package 'app) (use-package 'store)": "save", // a guess either way
+		"(use-package 'app 'store)":               "save",
+		"(use-package 'string 'app)":              "app:save",
+		"(use-package 'private)":                  "save", // it does not export the name
+		"(use-package 'app 'private)":             "app:save",
 	} {
 		r := analyzeSource(t, fmt.Sprintf(defs, uses))
 		calls := r.Graph.Functions["handler"].Calls
 		require.Len(t, calls, 1)
 		assert.Equal(t, want, calls[0].Callee, uses)
 	}
+}
+
+// The file that sets up a package need not define a function.
+func TestAnalyzeFiles_ImportsOfAnotherFile(t *testing.T) {
+	dir := t.TempDir()
+	var files []string
+	for _, f := range [][2]string{
+		{"main.lisp", "(in-package 'web) (use-package 'app)"},
+		{"handlers.lisp", "(in-package 'web) (defun handler (xs) (save xs))"},
+		{"app.lisp", "(in-package 'app) (export 'save) (defun save (x) x)"},
+		{"store.lisp", "(in-package 'store) (export 'save) (defun save (x) x)"},
+	} {
+		path := filepath.Join(dir, f[0])
+		require.NoError(t, os.WriteFile(path, []byte(f[1]), 0o600))
+		files = append(files, path)
+	}
+	r, err := AnalyzeFiles(files, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "app:save", r.Graph.Functions["handler"].Calls[0].Callee)
 }

@@ -27,20 +27,19 @@ type definition struct{ pkg, name string }
 // The callee of each edge is resolved to a key here, where every definition
 // is known. The summaries passed in are not modified.
 func BuildGraph(summaries []*FunctionSummary) *CallGraph {
+	return buildGraph(summaries, newPackageTable())
+}
+
+// buildGraph is BuildGraph with what the files say about their packages, which
+// settles a call to a name that several packages define.
+func buildGraph(summaries []*FunctionSummary, table *packageTable) *CallGraph {
 	g := &CallGraph{
 		Functions: make(map[string]*FunctionSummary, len(summaries)),
 	}
 	packages := make(map[string][]string, len(summaries))
-	imports := make(map[string][]string)
 	for _, s := range summaries {
 		if !slices.Contains(packages[s.Name], s.Package) {
 			packages[s.Name] = append(packages[s.Name], s.Package)
-		}
-		// use-package acts on the package, so every file of it counts.
-		for _, name := range s.imports {
-			if !slices.Contains(imports[s.Package], name) {
-				imports[s.Package] = append(imports[s.Package], name)
-			}
 		}
 	}
 	key := func(d definition) string {
@@ -66,8 +65,9 @@ func BuildGraph(summaries []*FunctionSummary) *CallGraph {
 			return key(definition{pkg: callerPkg, name: callee})
 		}
 		var used []string
-		for _, pkg := range imports[callerPkg] {
-			if slices.Contains(candidates, pkg) {
+		for _, pkg := range table.imports[callerPkg] {
+			// use-package brings in the exported names only.
+			if slices.Contains(candidates, pkg) && table.exports[definition{pkg: pkg, name: callee}] {
 				used = append(used, pkg)
 			}
 		}

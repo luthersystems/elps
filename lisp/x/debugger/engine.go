@@ -1200,15 +1200,19 @@ func (e *Engine) Disconnect() {
 // accepted and never hit (luthersystems/elps#1089). An engine that the
 // embedder disabled, or never enabled, stays as it is.
 //
-// The new client starts clean. It knows nothing of the breakpoints and the
-// unfinished step of the one before it, and would be stopped by them at
-// places it never asked for.
+// It also drops the unfinished step and pause request of the client before it,
+// which would stop the program for a client that asked for neither.
+// Breakpoints stay, because the embedder may have set them: a server removes
+// the ones its client set.
 func (e *Engine) Reconnect() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.disconnected {
-		e.breakpoints.reset()
-		e.funBreakpoints = nil
+		// Disconnect cleared these, but a hook that was already past its
+		// IsEnabled check can have set them since.
+		e.pauseRequested = false
+		e.pauseReason = ""
+		e.stoppedOnEntry = false
 		e.lastContinuedKey = ""
 		e.dropStep = true
 		e.enabled = true

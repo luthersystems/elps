@@ -44,7 +44,13 @@ func TestScanFileFull_OneDefinitionPerName(t *testing.T) {
 (defun register (dyn-name f) (set dyn-name f))
 (set (quote long) 1)
 (test "t" (set 'leaked 1) (defun leaked-too () 1))
-(defun lazy () (set 'only-here 1) (set 'only-here 2))`
+(defun lazy () (set 'only-here 1) (set 'only-here 2))
+(set 'on-event (lambda (a b) (set 'inner 1) a))
+(defun install-debug () (defun on-event (x) x))
+(defun late () (set 'at-load 2))
+(progn (set 'at-load 1))
+(defun twice (a) a)
+(progn (defun twice (a b) (list a b)))`
 	got := map[string]ExternalSymbol{}
 	for _, def := range scanFileFull([]byte(lib), "lib.lisp").defs {
 		got[def.Name] = def
@@ -57,4 +63,28 @@ func TestScanFileFull_OneDefinitionPerName(t *testing.T) {
 	assert.Contains(t, got, "only-here")
 	assert.NotContains(t, got, "leaked", "only the test runner runs a test body")
 	assert.NotContains(t, got, "leaked-too")
+	assert.Equal(t, SymVariable, got["on-event"].Kind, "what the load leaves in force")
+	assert.Equal(t, 13, got["at-load"].Source.Line, "a progn runs at load")
+	require.NotNil(t, got["twice"].Signature)
+	assert.Len(t, got["twice"].Signature.Params, 2, "the last definition is in force")
+}
+
+// A definition in the arguments of a macro call is found in the text and
+// again in the expansion. It is one definition, also when another one of the
+// same name hides it.
+func TestWorkspaceScan_HiddenDefinitionIsNotGenerated(t *testing.T) {
+	scan, cfg, _ := generatedWorkspace(t, map[string]string{
+		"macros.lisp": `(defmacro with-logging (form) (quasiquote (progn (unquote form))))`,
+		"lib.lisp": `(with-logging (defun h (x) x))
+(defun h (a b) (list a b))`,
+		"lib_test.lisp": `(test "t" (with-logging (defun leaked () 1)) (set 'leaked-var 1))`,
+	})
+	scan, _ = scan.WithGeneratedDefinitions(cfg, nil, nil)
+	count := map[string]int{}
+	for _, def := range scan.Prescan().AllDefs {
+		count[def.Name]++
+	}
+	assert.Equal(t, 1, count["h"])
+	assert.Zero(t, count["leaked"])
+	assert.Zero(t, count["leaked-var"])
 }

@@ -78,6 +78,12 @@ type handler struct {
 	// clientSupportsInvalidatedEvent tracks whether the client declared
 	// support for the InvalidatedEvent in its InitializeRequestArguments.
 	clientSupportsInvalidatedEvent bool
+
+	// clientBreakpoints removes, by kind, the breakpoints this client set.
+	// The store is shared with the embedder and with later clients, so
+	// onDisconnect must not clear all of it, nor leave it as it is. Only the
+	// message loop uses the map.
+	clientBreakpoints map[string]func()
 }
 
 type stepInTargetInfo struct {
@@ -90,6 +96,8 @@ func newHandler(s *Server, e *debugger.Engine) *handler {
 		server:       s,
 		engine:       e,
 		skipBuiltins: true,
+
+		clientBreakpoints: make(map[string]func()),
 	}
 	// Wire the engine's event callback to forward events to the DAP client.
 	e.SetEventCallback(func(evt debugger.Event) {
@@ -245,6 +253,7 @@ func (h *handler) onSetBreakpoints(req *dap.SetBreakpointsRequest) {
 	}
 
 	bps := h.engine.Breakpoints().SetForFileSpecs(file, specs)
+	h.clientBreakpoints["file "+file] = func() { h.engine.Breakpoints().ClearFile(file) }
 
 	resp := &dap.SetBreakpointsResponse{}
 	resp.Response = h.newResponse(req.Seq, req.Command)
@@ -259,6 +268,7 @@ func (h *handler) onSetFunctionBreakpoints(req *dap.SetFunctionBreakpointsReques
 	}
 
 	set := h.engine.SetFunctionBreakpoints(names)
+	h.clientBreakpoints["function"] = func() { h.engine.SetFunctionBreakpoints(nil) }
 
 	resp := &dap.SetFunctionBreakpointsResponse{}
 	resp.Response = h.newResponse(req.Seq, req.Command)
@@ -282,6 +292,9 @@ func (h *handler) onSetExceptionBreakpoints(req *dap.SetExceptionBreakpointsRequ
 		}
 	}
 	h.engine.Breakpoints().SetExceptionBreak(mode)
+	h.clientBreakpoints["exception"] = func() {
+		h.engine.Breakpoints().SetExceptionBreak(debugger.ExceptionBreakNever)
+	}
 
 	resp := &dap.SetExceptionBreakpointsResponse{}
 	resp.Response = h.newResponse(req.Seq, req.Command)
@@ -1114,6 +1127,10 @@ func (h *handler) onDisconnect(req *dap.DisconnectRequest) {
 	resp.Response = h.newResponse(req.Seq, req.Command)
 	h.send(resp)
 
+	// The next client never asked for the breakpoints of this one.
+	for _, remove := range h.clientBreakpoints {
+		remove()
+	}
 	h.engine.Disconnect()
 
 	h.sendTerminatedEvent()

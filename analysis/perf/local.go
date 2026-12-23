@@ -4,6 +4,7 @@ package perf
 
 import (
 	"path/filepath"
+	"slices"
 
 	"github.com/luthersystems/elps/astutil"
 	"github.com/luthersystems/elps/internal/codewalk"
@@ -23,6 +24,44 @@ type scanContext struct {
 // ScanFile performs Pass 1: a local scan of parsed expressions from a
 // single file, producing FunctionSummary values for each defun/defmacro.
 func ScanFile(exprs []*lisp.LVal, filename string, cfg *Config) []*FunctionSummary {
+	return scanFile(exprs, filename, cfg, newPackageTable())
+}
+
+// packageTable records what the files analyzed together say about packages.
+// It tells which package a bare name comes from. It is apart from the function
+// summaries because a file can set up a package and define no function.
+type packageTable struct {
+	// imports maps a package to the packages it uses.
+	imports map[string][]string
+	// exports holds the names each package exports.
+	exports map[definition]bool
+}
+
+func newPackageTable() *packageTable {
+	return &packageTable{imports: make(map[string][]string), exports: make(map[definition]bool)}
+}
+
+// add records a top-level package form of pkg.
+func (t *packageTable) add(pkg string, expr *lisp.LVal) {
+	if expr.IsQuoted() || astutil.ArgCount(expr) < 1 {
+		return
+	}
+	switch astutil.HeadSymbol(expr) {
+	case "use-package", "lisp:use-package":
+		for _, arg := range expr.Cells[1:] {
+			if name := astutil.PackageNameArg(arg); name != "" && !slices.Contains(t.imports[pkg], name) {
+				t.imports[pkg] = append(t.imports[pkg], name)
+			}
+		}
+	case "export", "lisp:export":
+		for _, name := range astutil.ExportNames(expr.Cells[1:]) {
+			t.exports[definition{pkg: pkg, name: name}] = true
+		}
+	}
+}
+
+// scanFile is ScanFile, and adds the package forms of the file to packages.
+func scanFile(exprs []*lisp.LVal, filename string, cfg *Config, packages *packageTable) []*FunctionSummary {
 	ctx := &scanContext{
 		loopSet:           makeSet(cfg.LoopKeywords),
 		expensivePatterns: cfg.ExpensiveFunctions,
@@ -81,27 +120,21 @@ func ScanFile(exprs []*lisp.LVal, filename string, cfg *Config) []*FunctionSumma
 		summaries = append(summaries, summary)
 		return true
 	}
-	imports := make(map[string][]string)
 	for _, expr := range exprs {
-		if name := packageArg(expr, "in-package"); name != "" {
+		if name := inPackageName(expr); name != "" {
 			pkg = name
 		}
-		if name := packageArg(expr, "use-package"); name != "" {
-			imports[pkg] = append(imports[pkg], name)
-		}
+		packages.add(pkg, expr)
 		codewalk.Syntax(expr, codewalk.SyntaxContext{Parent: nil, Depth: 0}, visit)
-	}
-	for _, summary := range summaries {
-		summary.imports = imports[summary.Package]
 	}
 	return summaries
 }
 
-// packageArg returns the package that a top-level form names when op, such as
-// in-package, is its operator, or "" for any other form.
-func packageArg(expr *lisp.LVal, op string) string {
+// inPackageName returns the package a top-level in-package form selects, or
+// "" for any other form.
+func inPackageName(expr *lisp.LVal) string {
 	switch astutil.HeadSymbol(expr) {
-	case op, "lisp:" + op:
+	case "in-package", "lisp:in-package":
 		if !expr.IsQuoted() && astutil.ArgCount(expr) >= 1 {
 			return astutil.PackageNameArg(expr.Cells[1])
 		}
