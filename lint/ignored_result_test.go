@@ -51,6 +51,7 @@ func TestIgnoredResult_Positive(t *testing.T) {
 		`(defun get (a b) (lisp:get a b)) (defun f (m) (lisp:get m "k") m)`,
 		`(defmacro def-route (name args &rest body) (quasiquote (defun (unquote name) (unquote args) (unquote-splicing body)))) (def-route "x" (m) (when m (get m "k") 1))`,
 		`(use-package 'lisp) (defun f (m) (when m (assoc m "k" 1) m))`,
+		`(defun f (cb) (cb (lambda (m) (assoc m "k" 1) m)))`,
 		`(g (lambda (m) (append 'vector m 1) m))`,
 	} {
 		diags := lintCheck(t, AnalyzerIgnoredResult, src)
@@ -110,6 +111,7 @@ func TestIgnoredResult_Negative(t *testing.T) {
 		`(cond [m (set 'rest (lambda (x) (g x)))]) (defun f (m) (rest m) m)`,
 		`(lisp:deftype pt2 (second y) (progn (second y) (sorted-map "a" y)))`,
 		`(testing:test-let "x" ((keys (lambda (x) x))) (progn (keys 1) 2))`,
+		`(defun f (m) (macrolet ((q (x) (g x))) (q (when m (get m "k") 1))))`,
 		`(set! first (lambda (x) (g x))) (defun f (m) (first m) m)`,
 		`(set (quote first) (lambda (x) (g x))) (defun f (m) (first m) m)`,
 		`(defhandler save (first m) (when m (first m) 1))`,

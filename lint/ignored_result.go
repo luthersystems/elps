@@ -59,11 +59,14 @@ var AnalyzerIgnoredResult = &Analyzer{
 			}
 			// A macro may use its arguments as data, or bind names around
 			// them: a when inside (query (when a b)) need not be the core
-			// form.  A local head may be a macrolet's.  A def-like macro
-			// is followed, since its arguments are a body.
+			// form.  A def-like macro is followed, since its arguments are
+			// a body.
 			head := HeadSymbol(n.Node)
-			if local || macro(head) && !defLike(head) {
+			if macro(head) && !defLike(head) {
 				return false
+			}
+			if local {
+				return true
 			}
 			if ignoresOnPurpose(n.Node) || bindsUnseen(n.Node) {
 				return false
@@ -177,6 +180,12 @@ func programNames(pass *Pass) (func(name string) bool, func(name string) bool) {
 				// The scope walk knows the parameters.
 			default:
 				addParameters(form, names)
+			}
+		case op == "macrolet":
+			for _, b := range target.Cells {
+				if b.Type == lisp.LSExpr && len(b.Cells) > 0 && b.Cells[0].Type == lisp.LSymbol {
+					macros[b.Cells[0].Str] = true
+				}
 			}
 		case op == "use-package":
 			for _, arg := range form.Cells[1:] {
