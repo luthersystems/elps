@@ -181,6 +181,9 @@ func programNames(pass *Pass) (func(name string) bool, func(name string) bool) {
 		case op == "use-package":
 			for _, arg := range form.Cells[1:] {
 				pkg, _ := packageLiteralArg(arg, nil, nil)
+				if pkg.Str == lisp.DefaultLangPackage {
+					continue // imports the builtins themselves
+				}
 				for _, ext := range stdlibExports()[pkg.Str] {
 					names[ext.Name] = true
 				}
@@ -203,7 +206,9 @@ func programNames(pass *Pass) (func(name string) bool, func(name string) bool) {
 				continue // the builtin itself
 			}
 			names[name] = true
-			if sym.Kind == analysis.SymMacro {
+			// The standard library's macros, such as testing:assert-equal,
+			// evaluate their arguments as written.
+			if _, std := stdlibExports()[sym.Package]; sym.Kind == analysis.SymMacro && !std {
 				macros[name] = true
 			}
 		}

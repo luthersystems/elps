@@ -50,6 +50,7 @@ func TestIgnoredResult_Positive(t *testing.T) {
 		`(defun g (m k) (default m (get k m))) (defun f (m k) (get m k) m)`,
 		`(defun get (a b) (lisp:get a b)) (defun f (m) (lisp:get m "k") m)`,
 		`(defmacro def-route (name args &rest body) (quasiquote (defun (unquote name) (unquote args) (unquote-splicing body)))) (def-route "x" (m) (when m (get m "k") 1))`,
+		`(use-package 'lisp) (defun f (m) (when m (assoc m "k" 1) m))`,
 		`(g (lambda (m) (append 'vector m 1) m))`,
 	} {
 		diags := lintCheck(t, AnalyzerIgnoredResult, src)
@@ -128,6 +129,20 @@ func TestIgnoredResult_Negative(t *testing.T) {
 func TestIgnoredResult_Nolint(t *testing.T) {
 	assertNoDiags(t, lintCheck(t, AnalyzerIgnoredResult,
 		"(defun f (m)\n  (nth m 3) ; nolint:ignored-result\n  m)"))
+}
+
+// TestIgnoredResult_WorkspaceStdlibMacro checks that --workspace, which knows
+// test-let is a macro, does not lose what the check reports without it.
+func TestIgnoredResult_WorkspaceStdlibMacro(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "a_test.lisp")
+	require.NoError(t, os.WriteFile(file, []byte(`(use-package 'testing)
+(test-let "y" ((m (sorted-map))) (progn (assoc m "k" 1) (assert-equal m m)))
+(test "z" (assert-equal 1 (progn (get (sorted-map) 1) 1)))
+`), 0o600))
+	l := &Linter{Analyzers: []*Analyzer{AnalyzerIgnoredResult}}
+	diags, err := l.LintFiles(&LintConfig{Workspace: filepath.Dir(file)}, []string{file})
+	require.NoError(t, err)
+	assert.Len(t, diags, 2)
 }
 
 func TestIgnoredResult_NoSemanticConfig(t *testing.T) {
