@@ -537,7 +537,7 @@ func RecordMacroTest(scope *Scope, exprs []*lisp.LVal) func(top *lisp.LVal) func
 		return func(*lisp.LVal) func(string) bool { return test }
 	}
 	defs := make(map[string]SymbolKind)
-	visible, _ := extractDefinitions(exprs)
+	visible, _ := extractDefinitions(timedPackageForms(exprs))
 	for _, def := range visible {
 		defs[definitionKey(def.Package, def.Name)] = def.Kind
 	}
