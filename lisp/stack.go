@@ -107,6 +107,13 @@ type CallFrame struct {
 	Terminal bool
 	TROBlock bool // Stop tail-recursion optimization from collapsing this frame
 
+	// GoFunc is true for a function written in Go.  It runs in its caller's
+	// environment, so a debugger finds the caller's variables through it.
+	// The frame keeps this because the FID cannot say it: a host names its
+	// function as it likes (Fun).  It fits in the padding after the bools
+	// (see TailIterations).
+	GoFunc bool
+
 	// TailIterations counts tail-call iterations performed at this frame.
 	// Each turn of a tail loop increments it by exactly one, regardless of
 	// how many frames that turn elided.
@@ -116,7 +123,7 @@ type CallFrame struct {
 	// an `int` declared above Terminal/TROBlock this field grew the struct
 	// from 72 to 80 bytes (+11.1%), which the benchmark gate caught as
 	// +8.44% B/op on EnvFunCallRecursion with allocs/op unchanged — same
-	// allocation count, larger allocations.  Two bools leave 6 bytes of
+	// allocation count, larger allocations.  Three bools leave 5 bytes of
 	// tail padding that an 8-byte int cannot use but a 4-byte int32 can, so
 	// this placement is free: the struct stays 72 bytes.
 	//
@@ -600,6 +607,7 @@ func (s *CallStack) PushFID(src *token.Location, fid string, pkg string, name st
 	f.HeightLogical = heff
 	f.Terminal = false
 	f.TROBlock = false
+	f.GoFunc = false
 	f.TailIterations = 0
 	return nil
 }

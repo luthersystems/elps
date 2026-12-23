@@ -16,6 +16,7 @@ package debugger
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -102,8 +103,25 @@ type Engine struct {
 	pauseCh chan lisp.DebugAction
 
 	// pausedEnv/pausedExpr hold the state when paused, protected by mu.
-	pausedEnv  *lisp.LEnv
-	pausedExpr *lisp.LVal
+	pausedEnv    *lisp.LEnv
+	pausedExpr   *lisp.LVal
+	pausedReason StopReason
+
+	// resumed records that the current pause was given its resume action.
+	// A pause takes one: see resume.
+	resumed bool
+
+	// disconnected records that Disconnect, not the embedder, disabled the
+	// engine, so that Reconnect may enable it again.
+	disconnected bool
+
+	// dropStep asks the eval goroutine to forget a step in progress. The
+	// stepper belongs to that goroutine, so Reconnect cannot reset it itself.
+	dropStep bool
+
+	// calls holds, for each depth of the call stack that a user function
+	// runs at, the environment that called it. See FrameEnvs.
+	calls []callRecord
 
 	// stopDispatched records whether an EventStopped was handed to a
 	// callback for the current pause. It is written in the same critical
@@ -138,6 +156,19 @@ type Engine struct {
 	// commands holds custom slash command handlers registered by embedders.
 	// Read during debugging (onEvaluate), written at startup.
 	commands map[string]commandEntry
+}
+
+// callRecord is the entry of a user function at one depth of the stack.
+type callRecord struct {
+	fid    string
+	caller *lisp.LEnv
+}
+
+// matches reports whether the record is for the frame fid of rt. One engine
+// may serve several runtimes, and a frame that ended without a return hook
+// leaves its record behind, so the depth alone does not identify a frame.
+func (c callRecord) matches(fid string, rt *lisp.Runtime) bool {
+	return c.caller != nil && c.fid == fid && c.caller.Runtime == rt
 }
 
 // commandEntry pairs a command handler with an optional description.
@@ -447,6 +478,11 @@ func (e *Engine) SetEventCallback(cb EventCallback) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.onEvent = cb
+	// The new callback has not heard of a pause that began before it. A
+	// client that reconnects while the program is paused must learn that,
+	// or the program waits for a client that sees it as running
+	// (luthersystems/elps#1089).
+	e.stopDispatched = false
 }
 
 // Enable activates the debugger. Hook calls are only made when enabled.
@@ -454,6 +490,7 @@ func (e *Engine) Enable() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.enabled = true
+	e.disconnected = false
 }
 
 // Disable deactivates the debugger without detaching it.
@@ -461,6 +498,9 @@ func (e *Engine) Disable() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.enabled = false
+	e.disconnected = false
+	// Returns are not reported from here on, so the records would go stale.
+	e.calls = nil
 }
 
 // IsEnabled implements lisp.Debugger.
@@ -515,6 +555,49 @@ func (e *Engine) PausedUnannounced() bool {
 	return e.pausedEnv != nil && !e.stopDispatched
 }
 
+// PausedReason returns why execution is paused, or "" if it is not paused.
+func (e *Engine) PausedReason() StopReason {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.pausedReason
+}
+
+// FrameEnvs returns the environment of each frame of the paused call stack.
+// Index 0 is the oldest frame, as in lisp.CallStack.Frames. An entry is nil
+// when the environment is not known, and the result is nil when execution is
+// not paused.
+//
+// The stack does not hold environments, and they cannot be derived from one
+// another: the parent of a function's environment is the scope that defined
+// the function, not the scope that called it (luthersystems/elps#1086). So
+// the engine records the calling environment at each function entry.
+func (e *Engine) FrameEnvs() []*lisp.LEnv {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.pausedEnv == nil {
+		return nil
+	}
+	frames := e.pausedEnv.Runtime.Stack.Frames
+	envs := make([]*lisp.LEnv, len(frames))
+	env := e.pausedEnv
+	for i := len(frames) - 1; i >= 0; i-- {
+		envs[i] = env
+		switch {
+		case i < len(e.calls) && e.calls[i].matches(frames[i].FID, e.pausedEnv.Runtime):
+			env = e.calls[i].caller
+		case frames[i].GoFunc:
+			// Go code, a builtin or a special operator, runs in the
+			// environment of its caller.
+		default:
+			// A macro, for which there is no entry hook, or a function
+			// entered while the debugger was disabled. A frame further
+			// out may still have a record.
+			env = nil
+		}
+	}
+	return envs
+}
+
 // PausedState returns the env and expr where execution is paused, or
 // nil if not paused.
 func (e *Engine) PausedState() (*lisp.LEnv, *lisp.LVal) {
@@ -551,10 +634,12 @@ func (e *Engine) OnEval(env *lisp.LEnv, expr *lisp.LVal) bool {
 	e.evalCount.Add(1)
 
 	e.mu.Lock()
-	if e.evaluatingCondition {
+	if e.evaluatingCondition || e.disconnected {
 		e.mu.Unlock()
 		return false
 	}
+
+	e.takeDropStep()
 
 	// Clear lastContinuedKey when we move to a different source line.
 	// This allows breakpoints to re-fire when the program loops back.
@@ -674,6 +759,7 @@ func (e *Engine) WaitIfPaused(env *lisp.LEnv, expr *lisp.LVal) lisp.DebugAction 
 	}
 
 	e.mu.Lock()
+	e.takeDropStep()
 	if e.stoppedOnEntry {
 		reason = StopEntry
 		e.stoppedOnEntry = false
@@ -683,8 +769,18 @@ func (e *Engine) WaitIfPaused(env *lisp.LEnv, expr *lisp.LVal) lisp.DebugAction 
 		e.pauseRequested = false
 		e.pauseReason = ""
 	}
+	if e.disconnected {
+		// The client disconnected after OnEval decided to pause here.
+		// Nobody is left to resume the program. The check shares the
+		// critical section that publishes the pause, so Disconnect either
+		// is seen here or finds the pause and resumes it.
+		e.mu.Unlock()
+		return lisp.DebugContinue
+	}
 	e.pausedEnv = env
 	e.pausedExpr = expr
+	e.pausedReason = reason
+	e.resumed = false
 	// Latch whether this pause gets an EventStopped in the same critical
 	// section that publishes it, so no observer can see the pause before it
 	// knows an event is coming. Set before the callback runs, never after:
@@ -710,6 +806,7 @@ func (e *Engine) WaitIfPaused(env *lisp.LEnv, expr *lisp.LVal) lisp.DebugAction 
 	e.mu.Lock()
 	e.pausedEnv = nil
 	e.pausedExpr = nil
+	e.pausedReason = ""
 	// Redundant for correctness -- every pause reassigns the flag before
 	// publishing itself -- but keeps the field from reading stale outside a
 	// pause, for anyone who later reads it without the pausedEnv conjunction.
@@ -777,14 +874,45 @@ func (e *Engine) SetFunctionBreakpoints(names []string) []string {
 	return result
 }
 
-// OnFunEntry implements lisp.Debugger. Checks function breakpoints.
+// SaveBreakpoints returns a function that puts the line, function and
+// exception breakpoints back as they are now. A server calls it before a
+// client changes them. The engine keeps one set for the embedder and the
+// clients, so this is how a client's breakpoints end with its connection and
+// those of the embedder survive it. What the embedder changes in between is
+// put back too.
+func (e *Engine) SaveBreakpoints() func() {
+	restoreStore := e.breakpoints.save()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	saved := maps.Clone(e.funBreakpoints)
+	return func() {
+		restoreStore()
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		e.funBreakpoints = saved
+	}
+}
+
 // OnFunEntry implements lisp.Debugger. Checks function breakpoints and
-// step-in targets (smart step-into).
+// step-in targets (smart step-into), and records the call for FrameEnvs.
+//
+// It ignores calls that the debugger itself makes, in a breakpoint condition,
+// a log message or the debug console. A function breakpoint matched there
+// left a pending pause, which stopped the program later at an unrelated line
+// (luthersystems/elps#1088).
 func (e *Engine) OnFunEntry(env *lisp.LEnv, fun *lisp.LVal, fenv *lisp.LEnv) {
 	if fun.Type != lisp.LFun {
 		return
 	}
 	e.mu.Lock()
+	if e.evaluatingCondition || e.disconnected {
+		// disconnected: the caller's IsEnabled check came just before
+		// Disconnect. A pause requested here would wait for the next client.
+		e.mu.Unlock()
+		return
+	}
+	e.takeDropStep()
+	e.recordCall(len(env.Runtime.Stack.Frames), fun.FID(), env)
 
 	// Build qualified and unqualified names from the function value.
 	localName := fun.Str
@@ -833,7 +961,14 @@ func (e *Engine) OnFunEntry(env *lisp.LEnv, fun *lisp.LVal, fenv *lisp.LEnv) {
 // stepOutReturned flag so that AfterFunCall (or OnEval as a safety net)
 // can pause at the call-site expression.
 func (e *Engine) OnFunReturn(env *lisp.LEnv, fun, result *lisp.LVal) {
-	if e.stepper.Mode() != StepOut {
+	e.mu.Lock()
+	evaluating := e.evaluatingCondition
+	if !evaluating {
+		e.takeDropStep()
+		e.dropCalls(len(env.Runtime.Stack.Frames))
+	}
+	e.mu.Unlock()
+	if evaluating || e.stepper.Mode() != StepOut {
 		return
 	}
 	// After Pop(), depth will be currentDepth - 1. Check if that satisfies
@@ -845,11 +980,52 @@ func (e *Engine) OnFunReturn(env *lisp.LEnv, fun, result *lisp.LVal) {
 	}
 }
 
+// recordCall notes that caller called the function fid, whose frame is at
+// depth, counted from 1. The caller holds e.mu.
+func (e *Engine) recordCall(depth int, fid string, caller *lisp.LEnv) {
+	if depth < 1 {
+		return
+	}
+	for len(e.calls) < depth {
+		e.calls = append(e.calls, callRecord{})
+	}
+	e.dropCalls(depth + 1)
+	e.calls[depth-1] = callRecord{fid: fid, caller: caller}
+}
+
+// dropCalls forgets the calls at depth and deeper, so that the engine does
+// not keep the environments of functions that returned. The caller holds
+// e.mu.
+func (e *Engine) dropCalls(depth int) {
+	if depth >= 1 && depth <= len(e.calls) {
+		clear(e.calls[depth-1:])
+		e.calls = e.calls[:depth-1]
+	}
+}
+
+// takeDropStep resets the stepping state if Reconnect asked for it. Every
+// hook that reads that state calls it first, on the eval goroutine. The
+// caller holds e.mu.
+func (e *Engine) takeDropStep() {
+	if !e.dropStep {
+		return
+	}
+	e.dropStep = false
+	e.stepper.Reset()
+	e.stepOutReturned = false
+	e.stepInTarget = ""
+	e.stepInTargetCount = 0
+	e.stepInTargetSeen = 0
+}
+
 // AfterFunCall implements lisp.Debugger. Called in Eval after EvalSExpr
 // returns. Uses the stepper's ShouldPausePostCall to check if step-out
 // should fire at the current (post-pop) depth, and clears the
 // stepOutReturned flag.
 func (e *Engine) AfterFunCall(env *lisp.LEnv) bool {
+	e.mu.Lock()
+	e.takeDropStep()
+	e.mu.Unlock()
 	if !e.stepOutReturned {
 		return false
 	}
@@ -880,24 +1056,48 @@ func (e *Engine) SetStepGranularity(g string) {
 	e.stepGranularity = g
 }
 
-// Resume sends a Continue action to the paused eval goroutine.
+// resume gives the paused eval goroutine its action. It does nothing when
+// the program is not paused or the pause already has an action.
+//
+// A client can send such a request without an error on its side: two quick
+// presses of F5 send two. An action accepted while the program runs would
+// wait in the channel and end the next pause as it began, so that a
+// breakpoint is reported and not obeyed, and one more would block the
+// client's message loop (luthersystems/elps#1087).
+func (e *Engine) resume(action lisp.DebugAction) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.pausedEnv == nil || e.resumed {
+		return
+	}
+	e.resumed = true
+	// The channel holds one action and each pause takes one, so there is
+	// always room, and the send cannot block while mu is held.
+	e.pauseCh <- action
+}
+
+// Resume continues the paused program. It does nothing when the program is
+// not paused.
 func (e *Engine) Resume() {
-	e.pauseCh <- lisp.DebugContinue
+	e.resume(lisp.DebugContinue)
 }
 
-// StepInto sends a StepInto action to the paused eval goroutine.
+// StepInto steps the paused program into the next call. It does nothing when
+// the program is not paused.
 func (e *Engine) StepInto() {
-	e.pauseCh <- lisp.DebugStepInto
+	e.resume(lisp.DebugStepInto)
 }
 
-// StepOver sends a StepOver action to the paused eval goroutine.
+// StepOver steps the paused program over the next call. It does nothing when
+// the program is not paused.
 func (e *Engine) StepOver() {
-	e.pauseCh <- lisp.DebugStepOver
+	e.resume(lisp.DebugStepOver)
 }
 
-// StepOut sends a StepOut action to the paused eval goroutine.
+// StepOut runs the paused program until the current function returns. It
+// does nothing when the program is not paused.
 func (e *Engine) StepOut() {
-	e.pauseCh <- lisp.DebugStepOut
+	e.resume(lisp.DebugStepOut)
 }
 
 // RequestPause requests that the eval goroutine pause at the next expression.
@@ -1004,10 +1204,34 @@ func exprStepLocation(env *lisp.LEnv, expr *lisp.LVal) StepLocation {
 // Disconnect atomically disables the debugger and resumes execution if paused.
 func (e *Engine) Disconnect() {
 	e.mu.Lock()
+	e.disconnected = e.disconnected || e.enabled
 	e.enabled = false
-	paused := e.pausedEnv != nil
+	e.calls = nil
+	// A pause that this client asked for must not stop a later client.
+	e.pauseRequested = false
+	e.pauseReason = ""
+	e.stoppedOnEntry = false
 	e.mu.Unlock()
-	if paused {
-		e.Resume()
+	e.Resume()
+}
+
+// Reconnect enables the debugger again after Disconnect. A server that
+// accepts one client after another calls it for each, because Disconnect
+// left the engine disabled and the breakpoints of every later client were
+// accepted and never hit (luthersystems/elps#1089). An engine that the
+// embedder disabled, or never enabled, stays as it is.
+//
+// It also drops the unfinished step of the client before it, which would stop
+// the program for a client that did not ask for it. Breakpoints stay, because
+// the embedder may have set them: see SaveBreakpoints. A pause that the
+// embedder requested while no client was connected stays too.
+func (e *Engine) Reconnect() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.disconnected {
+		e.lastContinuedKey = ""
+		e.dropStep = true
+		e.enabled = true
+		e.disconnected = false
 	}
 }

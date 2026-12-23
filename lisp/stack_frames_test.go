@@ -23,12 +23,12 @@ func TestPushFIDWritesEveryField(t *testing.T) {
 	for f := range reflect.TypeFor[CallFrame]().Fields() {
 		fields = append(fields, f.Name)
 	}
-	require.Equal(t, []string{"Source", "FID", "Package", "Name", "HeightLogical", "Terminal", "TROBlock", "TailIterations"}, fields)
+	require.Equal(t, []string{"Source", "FID", "Package", "Name", "HeightLogical", "Terminal", "TROBlock", "GoFunc", "TailIterations"}, fields)
 	var s CallStack
 	src := &token.Location{File: "frames.lisp", Line: 2}
 	require.NoError(t, s.PushFID(src, "fid1", "pkg1", "name1"))
 	top := s.Top()
-	top.Terminal, top.TROBlock, top.TailIterations = true, true, 9
+	top.Terminal, top.TROBlock, top.GoFunc, top.TailIterations = true, true, true, 9
 	s.Frames = s.Frames[:0] // truncated without Pop
 	require.NoError(t, s.PushFID(nil, "fid2", "pkg2", "name2"))
 	assert.Equal(t, CallFrame{FID: "fid2", Package: "pkg2", Name: "name2"}, s.Frames[0])
