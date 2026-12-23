@@ -99,9 +99,24 @@ func isBlankRead(name string) bool {
 // standard library's bindingMacros); empty formals () after a name; else
 // the first list before the last cell whose cells are all symbols.  The
 // caller applies it only to calls (WalkForm with an empty Op): the walker
-// binds a built-in special form's formals itself.
+// binds a built-in special form's formals itself.  A method form of the
+// record library is a definer too, with its formals at a fixed position.
 func definerFormals(form *lisp.LVal) *lisp.LVal {
 	if form.Type != lisp.LSExpr || form.IsQuoted() || len(form.Cells) == 0 || form.Cells[0].Type != lisp.LSymbol {
+		return nil
+	}
+	if isMethodForm(form) {
+		// (s:method name (_ x) body...) and (s:defmethod type name (_ x)
+		// body...): the position is fixed, so a formal with a type,
+		// [x int], does not hide the list as it does below.  _ is how a
+		// method ignores its receiver (luthersystems/elps#1084).
+		i := 2
+		if strings.HasSuffix(form.Cells[0].Str, "defmethod") {
+			i = 3
+		}
+		if len(form.Cells) > i && form.Cells[i].Type == lisp.LSExpr {
+			return form.Cells[i]
+		}
 		return nil
 	}
 	head := form.Cells[0].Str

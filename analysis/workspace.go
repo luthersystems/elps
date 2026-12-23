@@ -16,6 +16,8 @@ import (
 	"sync"
 
 	"github.com/luthersystems/elps/astutil"
+	"github.com/luthersystems/elps/internal/codewalk"
+	"github.com/luthersystems/elps/internal/testforms"
 	"github.com/luthersystems/elps/lisp"
 	"github.com/luthersystems/elps/parser/rdparser"
 	"github.com/luthersystems/elps/parser/token"
@@ -398,6 +400,8 @@ type fileScan struct {
 	pkgs map[string][]ExternalSymbol
 	// defs contains all definitions.
 	defs []ExternalSymbol
+	// hiddenDefs contains the definitions that other files do not see.
+	hiddenDefs []ExternalSymbol
 	// pkgAll groups all definitions by package.
 	pkgAll map[string][]ExternalSymbol
 	// usePackages records imported package names.
@@ -431,12 +435,13 @@ func scanFileFull(source []byte, filename string) fileScan {
 
 	exprs, err := p.ParseProgram()
 	if err != nil {
-		return fileScan{globals: nil, pkgs: nil, defs: nil, pkgAll: nil, usePackages: nil, preamble: nil, filePkg: "", firstInPkgLine: 0, recordMethods: nil}
+		return fileScan{globals: nil, pkgs: nil, defs: nil, hiddenDefs: nil, pkgAll: nil, usePackages: nil, preamble: nil, filePkg: "", firstInPkgLine: 0, recordMethods: nil}
 	}
 
 	filePkg, firstInPkgLine = scanFilePackage(exprs)
-	defs := extractDefinitions(exprs)
-	exported := scanExportedDefinitionKeys(exprs)
+	forms := timedPackageForms(exprs)
+	defs, hidden := extractDefinitions(forms)
+	exported := scanExportedDefinitionKeys(forms)
 
 	pkgs = make(map[string][]ExternalSymbol)
 	pkgAll = make(map[string][]ExternalSymbol)
@@ -462,74 +467,203 @@ func scanFileFull(source []byte, filename string) fileScan {
 		}
 	}
 
-	return fileScan{globals: globals, pkgs: pkgs, defs: defs, pkgAll: pkgAll, usePackages: usePackages, preamble: preamble, macroCandidates: hasMacroCandidates(exprs), filePkg: filePkg, firstInPkgLine: firstInPkgLine, recordMethods: fileRecordMethods(source, func() ([]*lisp.LVal, error) { return exprs, nil })}
+	return fileScan{globals: globals, pkgs: pkgs, defs: defs, hiddenDefs: hidden, pkgAll: pkgAll, usePackages: usePackages, preamble: preamble, macroCandidates: hasMacroCandidates(exprs), filePkg: filePkg, firstInPkgLine: firstInPkgLine, recordMethods: fileRecordMethods(source, func() ([]*lisp.LVal, error) { return exprs, nil })}
 }
 
-// extractDefinitions collects top-level definitions from pre-parsed expressions.
-func extractDefinitions(exprs []*lisp.LVal) []ExternalSymbol {
-	// Collect top-level definitions keyed by package-qualified name so
-	// multi-package files can define the same symbol in different packages.
-	defs := make(map[string]*ExternalSymbol)
+// extractDefinitions collects the definitions of a file from its package forms.
+//
+// A defun, defmacro or set inside a let or progn defines a name of the
+// package too, so it reads the nested package forms, as Analyze does for the
+// file itself.  Reading only the outermost forms made every other file see
+// such a name as undefined (luthersystems/elps#1085).
+//
+// A name can have several definitions, and the first result has the one that
+// other files see: see definitionRank. The second has the rest, and the
+// definitions in test bodies. Nothing outside the file refers to those. They
+// are kept because fileGeneratedDefinitions must know them from the ones a
+// macro makes.
+func extractDefinitions(forms []timedForm) ([]ExternalSymbol, []ExternalSymbol) {
+	var defs, hidden []ExternalSymbol
+	type ranked struct {
+		sym  *ExternalSymbol
+		rank int
+	}
+	// Keyed by package-qualified name so multi-package files can define the
+	// same symbol in different packages.
+	seen := make(map[string]ranked)
 	currentPkg := lisp.DefaultUserPackage
 
-	for _, expr := range exprs {
+	for _, form := range forms {
+		expr := form.expr
 		if expr.Type != lisp.LSExpr || expr.IsQuoted() || len(expr.Cells) == 0 {
 			continue
 		}
-		head := astutil.HeadSymbol(expr)
-		switch head {
+		var sym *ExternalSymbol
+		switch astutil.HeadSymbol(expr) {
 		case "in-package":
 			if name := scanPackageName(expr); name != "" {
 				currentPkg = name
 			}
 		case "defun":
-			if sym := scanDefun(expr, SymFunction); sym != nil {
-				sym.Package = currentPkg
-				defs[definitionKey(sym.Package, sym.Name)] = sym
-			}
+			sym = scanDefun(expr, SymFunction)
 		case "defmacro":
-			if sym := scanDefun(expr, SymMacro); sym != nil {
-				sym.Package = currentPkg
-				defs[definitionKey(sym.Package, sym.Name)] = sym
-			}
+			sym = scanDefun(expr, SymMacro)
 		case "deftype":
-			if sym := scanDeftype(expr); sym != nil {
-				sym.Package = currentPkg
-				defs[definitionKey(sym.Package, sym.Name)] = sym
-			}
+			sym = scanDeftype(expr)
 		case "set":
-			if sym := scanSet(expr); sym != nil {
-				sym.Package = currentPkg
-				defs[definitionKey(sym.Package, sym.Name)] = sym
-			}
+			sym = scanSet(expr)
 		}
+		if sym == nil {
+			continue
+		}
+		sym.Package = currentPkg
+		if form.test {
+			hidden = append(hidden, *sym)
+			continue
+		}
+		key := definitionKey(sym.Package, sym.Name)
+		isSet := sym.Kind == SymVariable
+		next := ranked{sym: sym, rank: definitionRank(isSet, form.deferred)}
+		if prev, ok := seen[key]; ok {
+			// Of two equal definitions the last one is in force once the
+			// file is loaded. A second set only gives the variable a new
+			// value; the first one is where the variable is introduced.
+			if next.rank < prev.rank || next.rank == prev.rank && isSet {
+				prev, next = next, prev
+			}
+			hidden = append(hidden, *prev.sym)
+		}
+		seen[key] = next
 	}
 
-	var result []ExternalSymbol
-	for _, sym := range defs {
-		result = append(result, *sym)
+	for _, def := range seen {
+		defs = append(defs, *def.sym)
 	}
 	// Source order. The order of a map differs from run to run, and the
 	// tables built from the definitions keep the order they are given:
 	// two scans of one workspace must give the same tables.
-	slices.SortFunc(result, func(a, b ExternalSymbol) int {
+	slices.SortFunc(defs, func(a, b ExternalSymbol) int {
 		if c := compareExternalSymbol(a, b); c != 0 {
 			return c
 		}
 		return cmp.Or(cmp.Compare(a.Package, b.Package), cmp.Compare(a.Name, b.Name))
 	})
-	return result
+	return defs, hidden
+}
+
+// definitionRank orders the definitions of one name. The higher rank is the
+// one that hover, go-to-definition and the arity check of other files use.
+//
+// A form in the body of a function runs late or never, as the set in
+// (defun reset () (set 'cache ...)), so a form that runs at load wins over it.
+// Of two that run at load, a defun wins over a set, because it is the one with
+// a signature and a docstring.
+func definitionRank(isSet, deferred bool) int {
+	rank := 0
+	if !deferred {
+		rank += 2
+	}
+	if !isSet {
+		rank++
+	}
+	return rank
+}
+
+// formTiming tells which of a form's nested package forms do not run when the
+// file is loaded.
+type formTiming struct {
+	// deferred are those in the body of a function or macro.
+	deferred map[*lisp.LVal]bool
+	// test are those in the body of a test, which only the test runner runs:
+	// they define and export nothing for the program.
+	test map[*lisp.LVal]bool
+}
+
+// timedForm is a package form of a file, with what formTiming says of it.
+type timedForm struct {
+	expr           *lisp.LVal
+	deferred, test bool
+}
+
+// timedPackageForms returns the package forms of a file in source order.
+//
+// An editor scans a file again at each save, and most top-level forms have no
+// package form inside them. Such a form runs at load, so it needs no timing:
+// this walks only the forms that nest another. Timing each form, once for the
+// definitions and once for the exports, made a save allocate 40% more
+// (luthersystems/elps#1085).
+func timedPackageForms(exprs []*lisp.LVal) []timedForm {
+	topLevel := make(map[*lisp.LVal]bool, len(exprs))
+	for _, expr := range exprs {
+		topLevel[expr] = true
+	}
+	all := astutil.PackageForms(exprs)
+	forms := make([]timedForm, len(all))
+	for start := 0; start < len(all); {
+		// A top-level form comes first, then the forms nested in it.
+		end := start + 1
+		for end < len(all) && !topLevel[all[end]] {
+			end++
+		}
+		var timing formTiming // reads as neither while its maps are nil
+		if end > start+1 {
+			timing = timingOf(all[start])
+		}
+		for i := start; i < end; i++ {
+			forms[i] = timedForm{expr: all[i], deferred: timing.deferred[all[i]], test: timing.test[all[i]]}
+		}
+		start = end
+	}
+	return forms
+}
+
+// timingOf reads the timing of the package forms in root. The body of a let
+// or progn runs at load, so its forms are in neither set.
+func timingOf(root *lisp.LVal) formTiming {
+	t := formTiming{deferred: make(map[*lisp.LVal]bool), test: make(map[*lisp.LVal]bool)}
+	mark := func(set map[*lisp.LVal]bool, body []*lisp.LVal) {
+		for _, form := range astutil.PackageForms(body) {
+			set[form] = true
+		}
+	}
+	codewalk.Syntax(root, codewalk.SyntaxContext{Parent: nil, Depth: 0}, func(node, _ *lisp.LVal, op string, _ int) bool {
+		if node.Type != lisp.LSExpr || node.IsQuoted() || len(node.Cells) == 0 {
+			return true
+		}
+		if testforms.Name(astutil.HeadSymbol(node)) != "" {
+			mark(t.test, node.Cells[1:])
+			return false
+		}
+		switch op {
+		case codewalk.OpDefun, codewalk.OpDefmacro, codewalk.OpLambda, codewalk.OpExpr:
+			mark(t.deferred, node.Cells[1:])
+			return false
+		case codewalk.OpFlet, codewalk.OpLabels, codewalk.OpMacrolet:
+			if len(node.Cells) > 1 {
+				for _, binding := range node.Cells[1].Cells {
+					if len(binding.Cells) > 2 {
+						mark(t.deferred, binding.Cells[2:])
+					}
+				}
+			}
+		}
+		return true
+	})
+	return t
 }
 
 func definitionKey(pkg, name string) string {
 	return pkg + "\x00" + name
 }
 
-func scanExportedDefinitionKeys(exprs []*lisp.LVal) map[string]bool {
+// scanExportedDefinitionKeys reads the exports of a file. An export in a test
+// body exports nothing for the program.
+func scanExportedDefinitionKeys(forms []timedForm) map[string]bool {
 	exported := make(map[string]bool)
 	currentPkg := lisp.DefaultUserPackage
-	for _, expr := range exprs {
-		if expr.Type != lisp.LSExpr || expr.IsQuoted() || len(expr.Cells) == 0 {
+	for _, form := range forms {
+		expr := form.expr
+		if form.test || expr.Type != lisp.LSExpr || expr.IsQuoted() || len(expr.Cells) == 0 {
 			continue
 		}
 		switch astutil.HeadSymbol(expr) {
@@ -600,19 +734,16 @@ func scanSet(expr *lisp.LVal) *ExternalSymbol {
 		return nil
 	}
 	arg := expr.Cells[1]
-	name := ""
-	if arg.Type == lisp.LSymbol {
-		name = arg.Str
-	} else if arg.Type == lisp.LSExpr && arg.IsQuoted() && len(arg.Cells) > 0 && arg.Cells[0].Type == lisp.LSymbol {
-		name = arg.Cells[0].Str
-	}
+	// The name of (set name value) is a runtime value, so it defines nothing
+	// that can be known here.
+	name := extractSetSymbolName(arg)
 	if name == "" {
 		return nil
 	}
 	return &ExternalSymbol{
 		Name:   name,
 		Kind:   SymVariable,
-		Source: astutil.SymbolLoc(arg),
+		Source: setTargetLoc(arg),
 	}
 }
 
@@ -1198,6 +1329,7 @@ type scannedFile struct {
 	globals        []ExternalSymbol
 	pkgs           map[string][]ExternalSymbol
 	allDefs        []ExternalSymbol
+	hiddenDefs     []ExternalSymbol // see extractDefinitions
 	pkgAll         map[string][]ExternalSymbol
 	defForms       []DefFormSpec
 	preamble       []*lisp.LVal
@@ -1224,6 +1356,7 @@ func scanWorkspaceFile(source []byte, path string) scannedFile {
 		globals:         scanned.globals,
 		pkgs:            scanned.pkgs,
 		allDefs:         scanned.defs,
+		hiddenDefs:      scanned.hiddenDefs,
 		pkgAll:          scanned.pkgAll,
 		defForms:        extractDefFormSpecs(scanned.defs),
 		preamble:        scanned.preamble,
@@ -1971,7 +2104,8 @@ func ExtractFileDefinitions(source []byte, filename string) []ExternalSymbol {
 		return nil
 	}
 
-	return extractDefinitions(exprs)
+	defs, _ := extractDefinitions(timedPackageForms(exprs))
+	return defs
 }
 
 // FileIndex holds what one file adds to the workspace tables of a Config.

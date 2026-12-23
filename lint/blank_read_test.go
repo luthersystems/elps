@@ -67,6 +67,11 @@ func TestBlankRead_Negative(t *testing.T) {
 		"(defun-traced on-error (c &rest _) c)",
 		"(mylib:defendpoint handler (c _) (print c) c)",
 		"(s:defmethod point area (x _) (print x))",
+		"(s:defmethod point area (_ [x int]) (print x))",
+		"(s:method create! (_ user &key signup) user)",
+		"(s:method create! (_ [user string]) user)",
+		"(s:method close (_))",
+		"(s:make-record \"point\" (x int) (s:method area (_ y) y))",
 	} {
 		t.Run(src, func(t *testing.T) {
 			assertNoDiags(t, lintCheck(t, AnalyzerBlankRead, src))
