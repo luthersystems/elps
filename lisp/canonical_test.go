@@ -22,7 +22,8 @@ func canonicalEnv(t *testing.T) *lisp.LEnv {
 	require.True(t, lisplib.LoadLibrary(env).IsNil())
 	require.True(t, env.InPackage(lisp.String(lisp.DefaultUserPackage)).IsNil())
 	v := env.LoadString("setup.lisp", `(defmacro reads-x () (quasiquote (list x)))
-(defmacro same (form) form)`)
+(defmacro same (form) form)
+(defun plain (form) form)`)
 	require.False(t, v.IsError(), "%v", v)
 	return env
 }
@@ -38,13 +39,13 @@ func readForm(t *testing.T, env *lisp.LEnv, src string) *lisp.LVal {
 func canonical(t *testing.T, env *lisp.LEnv, form *lisp.LVal, local func(string) bool) string {
 	t.Helper()
 	before := form.String()
-	out, err := env.CanonicalForm(form, local)
+	out, err := env.CanonicalText(form, local)
 	require.NoError(t, err)
 	require.Equal(t, before, form.String(), "the form must not change")
-	return out.String()
+	return out
 }
 
-func TestCanonicalForm(t *testing.T) {
+func TestCanonicalText(t *testing.T) {
 	env := canonicalEnv(t)
 	for src, want := range map[string]string{
 		`(f x)`:                                      `(f x)`,
@@ -70,17 +71,33 @@ func TestCanonicalForm(t *testing.T) {
 		// A name whose use is not known stays, wherever it is bound.
 		`(let ((x 1) (y 2)) (list 'x y))`:                    `(let ((x 1) (#1 2)) (list 'x #1))`,
 		`(let ((x 1) (y 2)) (quasiquote (x (unquote y))))`:   `(let ((x 1) (#1 2)) (quasiquote (x (unquote #1))))`,
-		`(let ((x 1) (y 2)) (same (list x)) y)`:              `(let ((x 1) (#1 2)) (same (list x)) #1)`,
-		`(macrolet ((m (a) a)) (let ((x 1) (y 2)) (m x) y))`: `(macrolet ((m (#1) #1)) (let ((x 1) (#2 2)) (m x) #2))`,
+		`(let ((x 1) (y 2)) (same (list x)) y)`:              `(let ((x 1) (y 2)) (same (list x)) y)`,
+		`(macrolet ((m (a) a)) (let ((x 1) (y 2)) (m x) y))`: `(macrolet ((m (#1) #1)) (let ((x 1) (y 2)) (m x) y))`,
 		`(lambda (_ _ a) a)`:                                 `(lambda (_ _ #1) #1)`,
+		// A macro call can use any local around it, named or not.
+		`(let ((y 2)) (let ((x 1)) (reads-x) x) (let ((z 3)) z) y)`: `(let ((y 2)) (let ((x 1)) (reads-x) x) (let ((#1 3)) #1) y)`,
+		`(let ((x 1)) (macrolet ((m () (helper))) (m)))`:            `(let ((x 1)) (macrolet ((m () (helper))) (m)))`,
+		`(progn (f (lambda (x) (m))) (defmacro m () (helper)))`:     `(progn (f (lambda (x) (m))) (defmacro m () (helper)))`,
+		`(let ((x 1)) (thread-first x (if 1 2)))`:                   `(let ((x 1)) (thread-first x (if 1 2)))`,
+		// A computed head is a function unless a macro is used as a value.
+		`(lambda (f x) (f x) ((f 1) x))`:    `(lambda (#1 #2) (#1 #2) ((#1 1) #2))`,
+		`(let ((f plain) (x 1)) (f x))`:     `(let ((#1 plain) (#2 1)) (#1 #2))`,
+		`(let ((f same) (x 1)) (f x))`:      `(let ((f same) (x 1)) (f x))`,
+		`(list (lambda (x) x) same)`:        `(list (lambda (#1) #1) same)`,
+		`(flet ((f (x) x)) (f same))`:       `(flet ((#1 (#2) #2)) (#1 same))`,
+		`(let ((a 1)) (expr (let ((%1 a)) %1)))`: `(let ((#1 1)) (expr (let ((%1 #1)) %1)))`,
+		// Code that fails is not read as code that works.
+		`(lambda (a a) a)`:      `(lambda (a a) a)`,
+		`(lambda (true) true)`:  `(lambda (true) true)`,
+		`(list 1 1.0 -2 "a b")`: `(list 1 #float:0x1p+00 -2 "a b")`,
 	} {
 		assert.Equal(t, want, canonical(t, env, readForm(t, env, src), nil), src)
 	}
 }
 
-// TestCanonicalFormDifferent: code that does different things must not have
-// one canonical form.
-func TestCanonicalFormDifferent(t *testing.T) {
+// TestCanonicalTextDifferent: code that does different things must not have
+// one text.
+func TestCanonicalTextDifferent(t *testing.T) {
 	env := canonicalEnv(t)
 	for _, tc := range [][2]string{
 		// What numbering every generated-looking name in the text missed.
@@ -95,15 +112,22 @@ func TestCanonicalFormDifferent(t *testing.T) {
 		{`(let ((x 1)) (macrolet ((m () (quasiquote x))) (m)))`, `(let ((y 1)) (macrolet ((m () (quasiquote x))) (m)))`},
 		{`(let ((x 1) (y 2)) (macrolet ((m () (quasiquote x))) (m)))`, `(let ((y 1) (x 2)) (macrolet ((m () (quasiquote x))) (m)))`},
 		{`(f "a")`, `(f a)`},
+		{`(f 1)`, `(f 1.0)`},
+		{`(f 0.0)`, `(f -0.0)`},
+		{`(let ((x 1) (y 2)) (reads-x))`, `(let ((y 1) (x 2)) (reads-x))`},
+		{`(let ((x 1) (y 2) (m reads-x)) (m))`, `(let ((y 1) (x 2) (m reads-x)) (m))`},
+		{`(let ((x 1) (y 2)) ((function reads-x)))`, `(let ((y 1) (x 2)) ((function reads-x)))`},
+		{`(lambda (a a) a)`, `(lambda (a b) b)`},
+		{`#^(f %1)`, `#^(f %2)`},
 	} {
 		a, b := canonical(t, env, readForm(t, env, tc[0]), nil), canonical(t, env, readForm(t, env, tc[1]), nil)
 		assert.NotEqual(t, a, b, "%s and %s", tc[0], tc[1])
 	}
 }
 
-// TestCanonicalFormExpanded: a gensym's counter, and only that, drops out of
+// TestCanonicalTextExpanded: a gensym's counter, and only that, drops out of
 // expanded code.
-func TestCanonicalFormExpanded(t *testing.T) {
+func TestCanonicalTextExpanded(t *testing.T) {
 	env := canonicalEnv(t)
 	v := env.LoadString("m.lisp", `(defmacro twice (form)
   (let ([v (gensym)]) (quasiquote (let ([(unquote v) (unquote form)]) (+ (unquote v) (unquote v))))))`)
@@ -122,34 +146,34 @@ func TestCanonicalFormExpanded(t *testing.T) {
 	assert.NotEqual(t, canonical(t, env, x, nil), canonical(t, env, y, nil))
 }
 
-func TestCanonicalFormLocal(t *testing.T) {
+func TestCanonicalTextLocal(t *testing.T) {
 	env := canonicalEnv(t)
 	local := func(name string) bool { return strings.HasPrefix(name, "flow.") }
 	got := canonical(t, env, readForm(t, env, `(f flow.b (lambda (a) (g a flow.a flow.b)) 'flow.a other)`), local)
 	assert.Equal(t, `(f #1 (lambda (#2) (g #2 #3 #1)) '#3 other)`, got)
 }
 
-func TestCanonicalFormFunction(t *testing.T) {
+func TestCanonicalTextFunction(t *testing.T) {
 	env := canonicalEnv(t)
 	fn := env.LoadString("f.lisp", `(let ((n 1)) (lambda (a) (+ a n)))`)
 	require.Equal(t, lisp.LFun, fn.Type)
 	assert.Equal(t, `(lisp:lambda (#1) (+ #1 n))`, canonical(t, env, fn, nil))
 }
 
-// TestCanonicalFormForeignSymbol: Go code can name a symbol #1, which must
+// TestCanonicalTextForeignSymbol: Go code can name a symbol #1, which must
 // not read as a numbered local.
-func TestCanonicalFormForeignSymbol(t *testing.T) {
+func TestCanonicalTextForeignSymbol(t *testing.T) {
 	env := canonicalEnv(t)
 	lambda := func(use string) *lisp.LVal {
 		return lisp.SExpr([]*lisp.LVal{lisp.Symbol("lambda"), lisp.SExpr([]*lisp.LVal{lisp.Symbol("a")}), lisp.Symbol(use)})
 	}
 	assert.Equal(t, `(lambda (#1) #1)`, canonical(t, env, lambda("a"), nil))
-	assert.Equal(t, `(lambda (#1) ##1)`, canonical(t, env, lambda("#1"), nil))
+	assert.Equal(t, `(lambda (#1) |"#1")`, canonical(t, env, lambda("#1"), nil))
 }
 
-// TestCanonicalFormShared: one node used in two scopes has a name for each,
+// TestCanonicalTextShared: one node used in two scopes has a name for each,
 // and the input is left alone.
-func TestCanonicalFormShared(t *testing.T) {
+func TestCanonicalTextShared(t *testing.T) {
 	env := canonicalEnv(t)
 	x := lisp.Symbol("x")
 	inner := lisp.SExpr([]*lisp.LVal{lisp.Symbol("lambda"), lisp.SExpr([]*lisp.LVal{x}), x})
@@ -157,18 +181,112 @@ func TestCanonicalFormShared(t *testing.T) {
 	assert.Equal(t, `(lambda (#1) #1 (lambda (#2) #2) (lambda (#3) #3))`, canonical(t, env, form, nil))
 }
 
-func TestCanonicalFormTooLarge(t *testing.T) {
+func TestCanonicalTextTooLarge(t *testing.T) {
 	env := canonicalEnv(t)
 	// Doubling: 2^40 nodes when written out.
 	form := lisp.Symbol("x")
 	for range 40 {
 		form = lisp.SExpr([]*lisp.LVal{lisp.Symbol("list"), form, form})
 	}
-	_, err := env.CanonicalForm(form, nil)
+	_, err := env.CanonicalText(form, nil)
 	require.Error(t, err)
 	// A list that holds itself.
 	loop := lisp.SExpr([]*lisp.LVal{lisp.Symbol("list"), nil})
 	loop.Cells[1] = loop
-	_, err = env.CanonicalForm(loop, nil)
+	_, err = env.CanonicalText(loop, nil)
 	require.Error(t, err)
+}
+
+// deepList returns v inside n lists.
+func deepList(v *lisp.LVal, n int) *lisp.LVal {
+	for range n {
+		v = lisp.SExpr([]*lisp.LVal{lisp.Symbol("list"), v})
+	}
+	return v
+}
+
+// TestCanonicalTextValues: values that a macro or a host put in code, which
+// have no source text, differ when they are different.
+func TestCanonicalTextValues(t *testing.T) {
+	env := canonicalEnv(t)
+	fun := func(name string) *lisp.LVal { return env.Get(lisp.Symbol(name)) }
+	symbols := func(names ...string) *lisp.LVal {
+		var cells []*lisp.LVal
+		for _, name := range names {
+			cells = append(cells, lisp.Symbol(name))
+		}
+		return lisp.SExpr(cells)
+	}
+	mapOf := func(k string, v *lisp.LVal) *lisp.LVal {
+		m := lisp.SortedMap()
+		require.True(t, m.MapSet(k, v).IsNil())
+		return m
+	}
+	quote := func(v *lisp.LVal) *lisp.LVal { return lisp.Quote(v) }
+	values := map[string]*lisp.LVal{
+		"car":           fun("car"),
+		"cdr":           fun("cdr"),
+		"symbol":        lisp.Symbol("car"),
+		"string":        lisp.String("car"),
+		"bytes":         lisp.Bytes([]byte("car")),
+		"list":          symbols("a", "b"),
+		"one symbol":    symbols("a b"),
+		"closing":       symbols("a)", "(b"),
+		"quoted list":   quote(symbols("a", "b")),
+		"quoted twice":  quote(quote(symbols("a", "b"))),
+		"array":         lisp.Array(nil, symbols("a", "b").Cells),
+		"map":           mapOf("k", lisp.Symbol("a")),
+		"map of string": mapOf("k", lisp.String("a")),
+		"int":           lisp.Int(1),
+		"int symbol":    lisp.Symbol("1"),
+		"plus symbol":   lisp.Symbol("+1"),
+		"empty symbol":  lisp.Symbol(""),
+		"empty list":    symbols(),
+		"deep a":        deepList(lisp.Symbol("a"), 5000),
+		"deep b":        deepList(lisp.Symbol("b"), 5000),
+	}
+	seen := map[string]string{}
+	for name, v := range values {
+		text, err := env.CanonicalText(lisp.SExpr([]*lisp.LVal{lisp.Symbol("f"), v}), nil)
+		require.NoError(t, err, name)
+		assert.Empty(t, seen[text], "%s has the text of another value: %.80s", name, text)
+		seen[text] = name
+	}
+	// A name in such a value can be a use of the local.
+	for _, v := range []*lisp.LVal{values["array"], values["map"]} {
+		form := lisp.SExpr([]*lisp.LVal{lisp.Symbol("lambda"), symbols("a", "c"), v})
+		assert.Contains(t, canonical(t, env, form, nil), `(lambda (a #1) `)
+	}
+	for name, v := range map[string]*lisp.LVal{
+		"native": lisp.Native(1),
+		"lambda": env.LoadString("l.lisp", `(lambda (x) x)`),
+	} {
+		_, err := env.CanonicalText(lisp.SExpr([]*lisp.LVal{lisp.Symbol("f"), v}), nil)
+		require.Error(t, err, name)
+	}
+}
+
+// TestCanonicalTextFunctionScope: the heads in a function's code resolve
+// where the function was made, not where it is compared.
+func TestCanonicalTextFunctionScope(t *testing.T) {
+	env := canonicalEnv(t)
+	v := env.LoadString("other.lisp", `(in-package 'other)
+(use-package 'lisp)
+(defmacro other-macro () 'x)
+(export 'in-package-other)
+(defun in-package-other (x y) (other-macro))
+(in-package 'user)`)
+	require.False(t, v.IsError(), "%v", v)
+	fn := env.LoadString("get.lisp", `other:in-package-other`)
+	require.Equal(t, lisp.LFun, fn.Type, "%v", fn)
+	assert.Equal(t, `(lisp:lambda (x y) (other-macro))`, canonical(t, env, fn, nil))
+
+	fn = env.LoadString("l.lisp", `(labels ((reads-x (a) a)) (lambda (x) (reads-x x)))`)
+	require.Equal(t, lisp.LFun, fn.Type, "%v", fn)
+	assert.Equal(t, `(lisp:lambda (#1) (reads-x #1))`, canonical(t, env, fn, nil))
+
+	for _, name := range []string{"car", "if", "same"} {
+		_, err := env.CanonicalText(env.Get(lisp.Symbol(name)), nil)
+		require.Error(t, err, name)
+	}
 }

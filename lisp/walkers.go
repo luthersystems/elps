@@ -252,7 +252,7 @@ type memoExemption struct {
 var memoExemptions = []memoExemption{
 	{
 		Subject: "lisp.canonicalizer.uses",
-		Reason: "the binding each symbol node of a private copy refers to (CanonicalForm). It is an answer about names, " +
+		Reason: "the binding each symbol node of a private copy refers to (CanonicalText). It is an answer about names, " +
 			"not a rebuilt payload, and the nodes are the copy's own.",
 	},
 	{

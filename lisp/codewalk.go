@@ -674,7 +674,7 @@ func (w *CodeWalker) compound(v *LVal, depth int) *LVal {
 		return w.call(v, depth)
 	}
 	kind := specialFormKind(op)
-	if kind == kindNone || kind == kindDeftype || kind == kindTestLet || kind == kindTestLetSeq {
+	if kind.opaque() {
 		w.visit(&walkNode{Event: WalkForm, Node: v, Op: op, Depth: depth})
 		return v
 	}
@@ -694,6 +694,12 @@ func (w *CodeWalker) expansionFailed(v *LVal, depth int, err *LVal) *LVal {
 		return v
 	}
 	return w.call(v, depth)
+}
+
+// opaque reports whether a walk that is not of source text reports a form
+// of kind k and does not walk its arguments.
+func (k formKind) opaque() bool {
+	return k == kindNone || k == kindDeftype || k == kindTestLet || k == kindTestLetSeq
 }
 
 // lowering returns the lowering of the special operator op, or nil when the

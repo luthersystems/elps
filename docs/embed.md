@@ -2743,13 +2743,13 @@ keep (see `docs/internals/durable-json.md`).
 
 ### Asking whether code changed
 
-`(*lisp.LEnv).CanonicalForm(form, local)` returns a copy of a form in which
-each name the form binds is a number. Two forms that differ only in the names
-of their locals have one canonical form, so a host can hash its `String()` to
-tell whether code changed:
+`(*lisp.LEnv).CanonicalText(form, local)` returns a form as text in which each
+name the form binds is a number. Two forms that differ only in the names of
+their locals have one text, so a host can hash it to tell whether code
+changed:
 
 ```go
-canonical, err := env.CanonicalForm(form, nil)
+text, err := env.CanonicalText(form, nil)
 // (lambda (a b) (f b a)) and (lambda (x y) (f y x)) both give
 // (lambda (#1 #2) (f #2 #1)).
 ```
@@ -2758,22 +2758,30 @@ Hashing the printed code does not work for expanded macros. A macro names its
 locals with `gensym`, which counts over the whole load, so adding a macro call
 in one file changes the text of code in another. The names cannot be told
 apart by how they look either: a global function can be called `gen00000001`.
-`CanonicalForm` uses the scope rules of `CodeWalker`, so it numbers a local
-and leaves a global as it is.
+`CanonicalText` uses the scope rules of `CodeWalker`, so it numbers a local
+and leaves a global as it is. Printed code also shows `1` and `1.0` alike and
+cuts off deep lists. This text does neither.
 
-A name stays as written where it could matter: a `&key` parameter, and a local
-whose name is also in quoted data, in a quasiquote template, in a macro call
-or in the form of a special operator that a host registered. A macro can turn
-such a symbol into a use of the local. Expand the form with `MacroExpandAll`
-first to compare what its macros do.
+Expand the form with `MacroExpandAll` first. A macro can use a local that its
+call does not name, so every local around a macro call keeps its name, and
+unexpanded code is not compared by much more than its text. The form must be
+expanded and compared in the package it runs in, because its heads are looked
+up there.
+
+These names also stay as written: a `&key` parameter, which callers write, a
+parameter of `expr`, and a local whose name is also in quoted data or in a
+quasiquote template.
 
 `local` is for a form cut out of a larger one. It reports the names that the
 code around the form binds and a tool made, which the form alone cannot tell
 from globals. Pass nil when there are none.
 
-A canonical form is for comparing within one elps version. A new version can
-print or number it another way, so a host that stores hashes must also store
-which version made them.
+The text does not say what a global name is bound to, so a caller that needs
+to know whether a called function changed must compare that function too. It is
+for comparing within one elps version. A new version can write or number it
+another way, so a host that stores hashes must also store which version made
+them. A form that holds a native Go value or a lambda has no text, and gives an
+error.
 
 ### Asking where a node is
 
