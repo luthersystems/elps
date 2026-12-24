@@ -699,6 +699,18 @@ func (s *templateInventory) valNode(v *LVal) error {
 		if !ok || fd == nil {
 			return errors.New("function has no function data")
 		}
+		if v.frozenCaptures() {
+			// Only the captures need admission: they are sealed values and
+			// other frozen builtins.  freezeCaptures checked fun's cells, and
+			// the plan gives the shared copy its own list, so neither the
+			// cells nor the list is VM storage.
+			if values := fd.captures.values; values != nil && values.Type == LSExpr && !values.sealed && !isSingleton(values) {
+				s.next.cells = values.Cells
+			} else {
+				s.next.capture, s.next.visitCapture = values, true
+			}
+			return nil
+		}
 		if fd.captures != nil {
 			s.next.capture, s.next.visitCapture = fd.captures.values, true
 		} else if fd.builtin != nil && (s.config.builtinPolicy == nil || !s.config.builtinPolicy(v)) {

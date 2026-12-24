@@ -1007,6 +1007,10 @@ type builtinCaptures struct {
 	code   func(env *LEnv, args, captures *LVal) *LVal
 	// name is the display name the value prints as; "" prints #<builtin>.
 	name string
+	// frozen is true when values holds no VM state, so that a template
+	// shares the function instead of copying it into each VM
+	// (freezeCaptures).
+	frozen bool
 }
 
 func (c *builtinCaptures) call(env *LEnv, args *LVal) *LVal {

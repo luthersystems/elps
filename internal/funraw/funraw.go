@@ -46,6 +46,18 @@ var Captures func(v *lisp.LVal) *lisp.LVal
 // a leak between forks.
 var TemplateShared func(v *lisp.LVal) bool
 
+// FreezeCaptures declares that fun, which NewCapturedBuiltin has just built
+// and nobody else holds yet, never writes its captures, and lets a template
+// share it with every VM when they are all immutable.
+//
+// A capture graph is VM state by default, so a template copies it into each
+// VM.  A schema validator pays that for nothing: a phylum's validators were
+// most of what each substrate request copied (luthersystems/substrate#1180).
+// Only the constructor knows that its callback does not write, so it says so
+// here.  When a capture could still change, the call does nothing and the
+// value is copied as before.
+var FreezeCaptures func(fun *lisp.LVal)
+
 // CapturedBuiltin describes a Go function whose VM state is explicit; see
 // lisp.CapturedFun, which it is.
 type CapturedBuiltin = lisp.CapturedFun
@@ -74,4 +86,9 @@ func init() {
 		panic("funraw: package lisp did not inject the TemplateShared accessor")
 	}
 	TemplateShared = shared
+	freeze, ok := hook.FreezeCaptures.(func(*lisp.LVal))
+	if !ok {
+		panic("funraw: package lisp did not inject the FreezeCaptures accessor")
+	}
+	FreezeCaptures = freeze
 }

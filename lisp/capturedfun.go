@@ -68,3 +68,55 @@ func (v *LVal) capturedName() string {
 	}
 	return ""
 }
+
+// freezeCaptures marks fun's captures as frozen when none of them can change
+// (funraw.FreezeCaptures).  The caller has just built fun, and vouches that
+// its Eval never writes the captures.
+//
+// The captures may be nil, one frozen capture, or a list of them.  A frozen
+// capture is a singleton, a sealed value, or a captured builtin that was
+// itself frozen.  Because a nested builtin is already marked, the test looks
+// one level down however deep the nesting goes.  An unsealed value is refused
+// even when it is a string or a number: Go code in the source VM may still
+// hold it.
+//
+// The list itself need not be sealed.  Only fun reaches it, and the template
+// gives its shared copy a list of its own (frozenCapturesCopy).
+func freezeCaptures(fun *LVal) {
+	fd := fun.funData()
+	if fd == nil || fd.captures == nil || fd.env != nil {
+		return
+	}
+	if v := fd.captures.values; v != nil && !frozenCapture(v) {
+		if v.Type != LSExpr || v.Native != nil {
+			return
+		}
+		for _, cell := range v.Cells {
+			if !frozenCapture(cell) {
+				return
+			}
+		}
+	}
+	// The formals and docstring are shared with the function.  Seal them, as
+	// a registered builtin's are, so that a write through them is refused.
+	for _, cell := range fun.Cells {
+		cell.SealAST()
+	}
+	fd.captures.frozen = true
+}
+
+func frozenCapture(v *LVal) bool {
+	if v == nil {
+		return false
+	}
+	return isSingleton(v) || v.sealed && sealableNodeType(v.Type) || v.frozenCaptures()
+}
+
+// frozenCaptures reports whether v is a function that freezeCaptures marked.
+func (v *LVal) frozenCaptures() bool {
+	if v.Type != LFun {
+		return false
+	}
+	fd, ok := v.Native.(*funData)
+	return ok && fd != nil && fd.captures != nil && fd.captures.frozen
+}
