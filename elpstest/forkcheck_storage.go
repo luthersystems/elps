@@ -115,6 +115,9 @@ func oracleCellIDs(v *lisp.LVal) []nativePayloadIdentity {
 	return ids
 }
 
+// noOracleIDs is for storage that a template publishes once and no VM writes.
+func noOracleIDs(*lisp.LVal) []nativePayloadIdentity { return nil }
+
 func oracleNativePayload(v *lisp.LVal) any {
 	if v.Type == lisp.LNative {
 		return v.Native
@@ -243,6 +246,7 @@ func newOracleCensus(env *lisp.LEnv) oracleCensus {
 	natives := make(map[nativePayloadIdentity]any)
 	retained := []any{env}
 	owned := make(map[nativePayloadIdentity]bool)
+	published := make(map[*lisp.LVal]bool)
 	record := func(id any, path string) {
 		if _, found := ids[id]; !found {
 			ids[id] = path
@@ -272,6 +276,24 @@ func newOracleCensus(env *lisp.LEnv) oracleCensus {
 		ownedIDs := oracleOwnedIDs
 		if funraw.TemplateShared(v) {
 			ownedIDs = oracleCellIDs
+			// A validator whose captures are frozen is shared with them
+			// (funraw.FreezeCaptures).  Its marker cell and the list that
+			// holds its captures are the plan's own, reached only through
+			// it, so they are published with it.  The captures themselves
+			// are not marked: each must be shareable in its own right, so
+			// one that is VM storage still counts as a leak.
+			for _, cell := range v.Cells {
+				if cell != nil && cell.Type == lisp.LNative {
+					published[cell] = true
+					ownedIDs = noOracleIDs
+				}
+			}
+			if captures := funraw.Captures(v); captures != nil && captures.Type == lisp.LSExpr {
+				published[captures] = true
+			}
+		}
+		if published[v] {
+			ownedIDs = noOracleIDs
 		}
 		for _, id := range ownedIDs(v) {
 			record(id, path)

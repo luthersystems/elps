@@ -254,6 +254,66 @@ func requireFirstArg(env *lisp.LEnv, name, noun string, args *lisp.LVal) *lisp.L
 	return nil
 }
 
+// getPlain reads a path of plain key and index steps, which is what most
+// reads are, without building a Path for it.  The Path was most of the cost
+// of such a read: an object per step, one per wrapper, and two slices, all
+// dropped as soon as the read returned.  nilSafe is copyOp.nilSafe.
+//
+// Each step runs the same Get as the Path's step, so the two cannot disagree
+// on a value.  getPlain never reports an error: it returns false and the
+// caller reads again through the Path, which words the error with the path it
+// failed at.  A read changes nothing, so the second pass gives the same
+// answer.
+func getPlain(val *lisp.LVal, steps []*lisp.LVal, nilSafe bool) (*lisp.LVal, bool) {
+	// Look at every step first.  A step that is not a valid path is an error
+	// even where ?? would stop before it.
+	for _, step := range steps {
+		if step.Type != lisp.LString && step.Type != lisp.LInt {
+			return nil, false
+		}
+	}
+	for _, step := range steps {
+		if nilSafe && val.IsNil() {
+			return lisp.Nil(), true
+		}
+		var err error
+		if step.Type == lisp.LString {
+			val, err = (&dotPath{key: step.Str}).Get(val)
+		} else {
+			val, err = (&indexPath{index: step.Int}).Get(val)
+		}
+		if err != nil {
+			return nil, false
+		}
+	}
+	return val, true
+}
+
+// setPlain is getPlain for ?set!: it stores newVal at the end of a path of
+// plain steps and reports whether it did.  When it returns false it has
+// stored nothing, because a step's SetMutate fails before it stores, and the
+// caller writes again through the Path to get the error.
+func setPlain(val *lisp.LVal, steps []*lisp.LVal, newVal *lisp.LVal) bool {
+	last := len(steps) - 1
+	if last < 0 {
+		return false
+	}
+	in, ok := getPlain(val, steps[:last], false)
+	if !ok {
+		return false
+	}
+	var err error
+	switch step := steps[last]; step.Type {
+	case lisp.LString:
+		_, err = (&dotPath{key: step.Str}).SetMutate(in, newVal)
+	case lisp.LInt:
+		_, err = (&indexPath{index: step.Int}).SetMutate(in, newVal)
+	default:
+		return false
+	}
+	return err == nil
+}
+
 // BuiltinQueryGet implements (elpspath:? val &rest steps).
 func BuiltinQueryGet(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 	if lerr := requireFirstArg(env, "?", "document", args); lerr != nil {
@@ -269,6 +329,9 @@ func BuiltinQueryGet(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 		if err := okSimpleType(val); err != nil {
 			return env.Error(err)
 		}
+	}
+	if data, ok := getPlain(val, steps, false); ok {
+		return data
 	}
 	// Otherwise no whole-document gate, unlike the writes (#960): the read only
 	// visits containers on its path, and the accessors refuse a bad shape
@@ -323,6 +386,9 @@ func BuiltinQueryGetNilSafe(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 		// No steps: the whole-document gate of (elpspath:? v) applies.
 		return BuiltinQueryGet(env, args)
 	}
+	if data, ok := getPlain(val, steps, true); ok {
+		return data
+	}
 	path, err := ArgsToPath(steps)
 	if err != nil {
 		return env.Error(err)
@@ -373,6 +439,9 @@ func BuiltinQuerySetMutate(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 	// value is still checked, at a cost that follows what is written.
 	if err := okSimpleType(newVal); err != nil {
 		return env.Error(err)
+	}
+	if setPlain(val, steps, newVal) {
+		return val
 	}
 	path, err := ArgsToPath(steps)
 	if err != nil {

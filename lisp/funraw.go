@@ -38,4 +38,5 @@ func init() {
 		fd, _ := v.Native.(*funData)
 		return fd != nil && fd.shared
 	}
+	funrawhook.FreezeCaptures = freezeCaptures
 }

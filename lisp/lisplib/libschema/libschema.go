@@ -639,14 +639,17 @@ func newValidator(env *lisp.LEnv, formals *lisp.LVal, fn func(*lisp.LEnv, *lisp.
 }
 
 // newCapturedValidator preserves aliases between a validator's state and the
-// rest of its VM. Its callback must not retain LVals outside captures.
+// rest of its VM. Its callback must not retain LVals outside captures, and
+// must not write them: a validator whose captures are all immutable, which is
+// most of them, is shared by every VM of a template instead of copied into
+// each (funraw.FreezeCaptures).
 //
 // The FID is always a fresh runtimeSymbol, so no two validators of one
 // runtime share it and none looks like a registered builtin's FID
 // (luthersystems/elps#800).  A caller's name, such as the first argument of
 // s:make-validator, appears only in messages.
 func newCapturedValidator(env *lisp.LEnv, formals, captures *lisp.LVal, fn func(*lisp.LEnv, *lisp.LVal, *lisp.LVal) *lisp.LVal) *lisp.LVal {
-	return markValidator(funraw.NewCapturedBuiltin(funraw.CapturedBuiltin{
+	v := markValidator(funraw.NewCapturedBuiltin(funraw.CapturedBuiltin{
 		Package:  DefaultPackageName,
 		FID:      runtimeSymbol(env),
 		Formals:  formals,
@@ -656,6 +659,8 @@ func newCapturedValidator(env *lisp.LEnv, formals, captures *lisp.LVal, fn func(
 		// validators or Lisp functions, which are checked as they run.
 		Effect: lisp.EffectPure,
 	}))
+	funraw.FreezeCaptures(v)
+	return v
 }
 
 // markValidator stamps the credential onto fun's cells.
@@ -1472,17 +1477,20 @@ func builtinWhen(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 	if !isValidator(whenConstraint) {
 		return lisp.ErrorConditionf(BadArgs, "Guard value is not a constraint")
 	}
-	constraints := make([]*lisp.LVal, 0)
+	// The guard comes first and the constraints follow it, in one list: a
+	// nested list would keep the validator from being shared between VMs
+	// (newCapturedValidator).
+	captures := make([]*lisp.LVal, 1, len(args.Cells)-2)
+	captures[0] = whenConstraint
 	for _, v := range args.Cells[3:] {
 		c := getHandler(env, v, "x", []*lisp.LVal{})
 		if c.IsError() {
 			return c
 		}
-		constraints = append(constraints, c)
+		captures = append(captures, c)
 	}
 	// NB these aren't normal functions - they aren't looking for an array of args
-	captures := lisp.Cells{whenConstraint, lisp.QExpr(constraints)}.List()
-	return newCapturedValidator(env, lisp.Formals("input"), captures, func(env *lisp.LEnv, input, captures *lisp.LVal) *lisp.LVal {
+	return newCapturedValidator(env, lisp.Formals("input"), lisp.QExpr(captures), func(env *lisp.LEnv, input, captures *lisp.LVal) *lisp.LVal {
 		// input.Map() panics ("not sorted-map: int") on anything else. s:when
 		// is reachable under s:any, where no earlier constraint has checked
 		// the type: (set 'T (s:make-validator "T" "any" (s:when "a" s:int "b"
@@ -1503,7 +1511,7 @@ func builtinWhen(env *lisp.LEnv, args *lisp.LVal) *lisp.LVal {
 			// construction -- see the doc comment.
 			return lisp.Nil()
 		}
-		for _, c := range captures.Cells[1].Cells {
+		for _, c := range captures.Cells[1:] {
 			val := applyConstraint(env, c, testVal)
 			if val.IsError() {
 				return val

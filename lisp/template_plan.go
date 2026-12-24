@@ -154,7 +154,7 @@ type templateCompiler struct {
 	shared []*LVal
 	// packages is the source's registry, read for the names its VM bound
 	// to builtins it shares (publishedName).
-	packages map[string]*Package
+	packages   map[string]*Package
 	cellsReady []bool
 	plan       templatePlan
 }
@@ -308,11 +308,18 @@ func (c *templateCompiler) ref(v *LVal) templateRef {
 // nothing, and it was most of what a substrate VM copied: in a ui-core
 // phylum transaction, 16 of the 21 function values a VM built.
 //
+// A captured builtin with frozen captures (freezeCaptures) holds no VM state
+// either, and every header of it is shared, whoever built the header's cells.
+// So sharedBuiltins never demotes one.
+//
 // Admission (valNode) and compilation (ref) both ask it, so a value it
 // accepts is never given a per-VM index.
 func templateSharesBuiltin(v *LVal) bool {
 	if v.Type != LFun {
 		return false
+	}
+	if v.frozenCaptures() {
+		return true
 	}
 	fd, ok := v.Native.(*funData)
 	if !ok || fd == nil || fd.builtin == nil || fd.env != nil || fd.captures != nil {
@@ -413,7 +420,39 @@ func (c *templateCompiler) sharedBuiltins(s *templateInventory) []*LVal {
 		headers[i].setMacroExp(nil)
 		out[i] = &headers[i]
 	}
+	// Captures refer to other shared copies, so they are filled in once all
+	// the copies exist.
+	for i := range data {
+		if d := &data[i]; d.captures != nil {
+			d.captures = &builtinCaptures{
+				values: frozenCapturesCopy(d.captures.values, s, out),
+				code:   d.captures.code, name: d.captures.name, frozen: true,
+			}
+			d.builtin = d.captures.call
+		}
+	}
 	return out
+}
+
+// frozenCapturesCopy returns the captures v of a frozen builtin with each
+// builtin among them replaced by its shared copy in out, so that the plan
+// does not reach the source VM through them.  Sealed values stay as they are.
+// freezeCaptures accepts one capture or a flat list of them, so there is
+// nothing deeper to copy.
+func frozenCapturesCopy(v *LVal, s *templateInventory, out []*LVal) *LVal {
+	shared := func(capture *LVal) *LVal {
+		if capture.frozenCaptures() {
+			return out[-s.values[capture]-1]
+		}
+		return capture
+	}
+	if v == nil {
+		return nil
+	}
+	if frozenCapture(v) {
+		return shared(v)
+	}
+	return &LVal{Type: LSExpr, quoted: v.quoted, Cells: Cells(v.Cells).Map(shared)}
 }
 
 // publishedName returns the display name (funData.name) to publish for

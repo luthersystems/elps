@@ -172,7 +172,9 @@ import (
 //     mutable per-runtime state and is the deepest aliasing channel there is,
 //     so an ELPS lambda crossing runtimes still trips the gate, and so does
 //     a Go-built function value that closed over one. Explicit builtin capture
-//     graphs are also mutable VM state, so newCapturedBuiltin is not exempt.
+//     graphs are also mutable VM state, so newCapturedBuiltin is not exempt,
+//     unless freezeCaptures found that no capture can change: a template
+//     shares such a value on purpose.
 //     TestOwnershipCheck_ClosureFreeBuiltinExempt pins both directions.
 //
 // Values whose Source is the shared native location need NO exemption —
@@ -672,5 +674,5 @@ func isClosureFreeBuiltin(v *LVal) bool {
 	// A malformed or payload-less LFun is NOT exempted: the question is
 	// whether this value provably has no mutable state, and an LFun whose
 	// Native is not a *funData has not answered it.
-	return ok && fd != nil && fd.builtin != nil && fd.env == nil && fd.captures == nil
+	return ok && fd != nil && fd.builtin != nil && fd.env == nil && (fd.captures == nil || fd.captures.frozen)
 }
