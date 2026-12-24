@@ -2741,6 +2741,50 @@ expands calls `GenSym`. Use it with
 `libjson.DurableSharing` to check the old closures that migrated values
 keep (see `docs/internals/durable-json.md`).
 
+### Asking whether code changed
+
+`(*lisp.LEnv).CanonicalText(form, local)` returns a form as text in which each
+name the form binds is a number. Two forms that differ only in the names of
+their locals have one text, so a host can hash it to tell whether code
+changed:
+
+```go
+text, err := env.CanonicalText(form, nil)
+// (lambda (a b) (f b a)) and (lambda (x y) (f y x)) both give
+// (lambda (#1 #2) (f #2 #1)).
+```
+
+Hashing the printed code does not work for expanded macros. A macro names its
+locals with `gensym`, which counts over the whole load, so adding a macro call
+in one file changes the text of code in another. The names cannot be told
+apart by how they look either: a global function can be called `gen00000001`.
+`CanonicalText` uses the scope rules of `CodeWalker`, so it numbers a local
+and leaves a global as it is. Printed code also shows `1` and `1.0` alike and
+cuts off deep lists. This text does neither.
+
+Expand the form with `MacroExpandAll` first. A macro can use a local that its
+call does not name, and `eval` can too, because it runs its argument in the
+scope of its caller. So a form that still uses a macro, `eval`, `builtin` or a
+special operator that a host registered keeps all its names. It is then
+compared as written: a renamed local shows as a change, and no change is
+missed. Expand and compare the form in the package it runs in, because its
+heads are looked up there.
+
+These names also stay as written: a `&key` parameter, which callers write, a
+parameter of `expr`, and a local whose name is also in quoted data or in a
+quasiquote template.
+
+`local` is for a form cut out of a larger one. It reports the names that the
+code around the form binds and a tool made, which the form alone cannot tell
+from globals. Pass nil when there are none.
+
+The text does not say what a global name is bound to, so a caller that needs
+to know whether a called function changed must compare that function too. It is
+for comparing within one elps version. A new version can write or number it
+another way, so a host that stores hashes must also store which version made
+them. A form that holds a native Go value or a lambda has no text, and gives an
+error.
+
 ### Asking where a node is
 
 Two queries in `astutil` are built on the same walker:

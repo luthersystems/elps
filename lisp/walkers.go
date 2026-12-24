@@ -251,6 +251,11 @@ type memoExemption struct {
 // subject cannot carry the aliasing bug the registry exists to prevent.
 var memoExemptions = []memoExemption{
 	{
+		Subject: "lisp.canonicalizer.uses",
+		Reason: "the binding each symbol node of a private copy refers to (CanonicalText). It is an answer about names, " +
+			"not a rebuilt payload, and the nodes are the copy's own.",
+	},
+	{
 		Subject: "lisp.Package.sharedFunNames",
 		Reason: "a package's display names for the shared builtins it defines (funData.shared), keyed by function " +
 			"identity. It maps a function to a name, holds no copy of an LVal payload, and no walker reads or fills it.",

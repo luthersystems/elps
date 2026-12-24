@@ -1524,6 +1524,9 @@ func (env *LEnv) AddSpecialOps(external bool, ops ...LBuiltinDef) {
 		opFormals := op.Formals()
 		checkRegistrationFormals("special operator", name, opFormals)
 		fn := registrationFunValue(pkg.Name, name, registrationFunction{fid: "<special-op ``" + name + "''>", funType: LFunSpecialOp, formals: registrationFormals(&formals, opFormals), fn: op.Eval, doc: builtinDocstring(op), effect: builtinEffect(op)})
+		if def, ok := op.(*langBuiltin); ok && !hostDefaults[def] {
+			fn.funData().core = true
+		}
 		if dropsCallList(op) {
 			fn.funData().dropsList = true
 		}
