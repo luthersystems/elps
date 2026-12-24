@@ -220,14 +220,14 @@ func TestCanonicalTextTooLarge(t *testing.T) {
 	loop.Cells[1] = loop
 	_, err = env.CanonicalText(loop, nil)
 	require.Error(t, err)
-	// Many uses inside many scopes.
+	// Many uses inside many scopes.  Without the limit this takes 15s.
 	uses := []*lisp.LVal{lisp.Symbol("f")}
-	for range 50000 {
+	for range 900000 {
 		uses = append(uses, lisp.Symbol("x"))
 	}
 	form = lisp.SExpr(uses)
 	for range 4000 {
-		form = lisp.SExpr([]*lisp.LVal{lisp.Symbol("lambda"), lisp.SExpr(nil), lisp.SExpr([]*lisp.LVal{lisp.Symbol("f"), lisp.Symbol("x")}), form})
+		form = lisp.SExpr([]*lisp.LVal{lisp.Symbol("lambda"), lisp.SExpr(nil), form})
 	}
 	_, err = env.CanonicalText(form, nil)
 	require.Error(t, err)

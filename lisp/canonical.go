@@ -190,6 +190,7 @@ type canonicalizer struct {
 	// names holds the numbers of the names local reports.
 	names  map[string]string
 	scopes []canonicalScope
+	walker *CodeWalker
 	out    strings.Builder
 	nodes  int
 	count  int
@@ -308,18 +309,20 @@ func (c *canonicalizer) walk(code *LVal) {
 		Visit:     c.visit,
 		MaxDepth:  maxCanonicalDepth,
 		KeepGoing: true,
-		step: func() *LVal {
-			if c.lookups > maxCanonicalLookups {
-				return Error(errCanonicalSize)
-			}
-			return nil
-		},
 	}
+	c.walker = w
 	w.Walk(code)
 }
 
 func (c *canonicalizer) lookup(name string) *canonicalBinding {
 	c.lookups += len(c.scopes)
+	if c.lookups > maxCanonicalLookups {
+		// Stop the walk here and not at its next list, since one list can
+		// hold most of the uses.  The result is an error, so the answer is
+		// not used.
+		c.walker.fail(Error(errCanonicalSize))
+		return nil
+	}
 	for i := len(c.scopes) - 1; i >= 0; i-- {
 		if b := c.scopes[i].names[name]; b != nil {
 			return b
