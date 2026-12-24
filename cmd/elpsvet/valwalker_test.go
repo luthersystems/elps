@@ -19,8 +19,8 @@ func TestValWalkerAnalyzer(t *testing.T) {
 }
 
 func TestValueWalkerAllowlistReasons(t *testing.T) {
-	if len(valueWalkerFunctions) != 195 {
-		t.Fatalf("walker audit changed: have %d rows, want 195", len(valueWalkerFunctions))
+	if len(valueWalkerFunctions) != 198 {
+		t.Fatalf("walker audit changed: have %d rows, want 198", len(valueWalkerFunctions))
 	}
 	for _, name := range []string{
 		"lisp.copier.copy", "lisp.detacher.detach", "lisp.detacher.detachNode",

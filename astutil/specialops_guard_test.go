@@ -102,6 +102,7 @@ var specialOpAllowlist = map[string]string{
 	"lisp/codewalk.go:CodeWalker.let":                           "source initializer metadata in the shared syntax walker",
 	"lisp/codewalk.go:CodeWalker.templateList":                  "template-hole grammar in the shared syntax walker",
 	"lisp/codewalk.go:var formKinds":                            "the single registry of structural special forms",
+	"lisp/canonical.go:canonicalizer.visit":                     "keeps the parameter names of expr, which the walker binds with nodes that are not in the form",
 	"lisp/inspect.go:InspectFunction":                           "runtime function introspection identifies expr values",
 	"lisp/macro.go:getUnquoteType":                              "runtime quasiquote evaluator classifies its holes",
 	"lisp/lower.go:var specialOpLowerings":                      "the registry of lowerings, keyed by the special operator each one replaces",
