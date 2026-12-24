@@ -80,11 +80,11 @@ func TestCanonicalText(t *testing.T) {
 		`(progn (f (lambda (x) (m))) (defmacro m () (helper)))`:     `(progn (f (lambda (x) (m))) (defmacro m () (helper)))`,
 		`(let ((x 1)) (thread-first x (if 1 2)))`:                   `(let ((x 1)) (thread-first x (if 1 2)))`,
 		// A computed head is a function unless a macro is used as a value.
-		`(lambda (f x) (f x) ((f 1) x))`:    `(lambda (#1 #2) (#1 #2) ((#1 1) #2))`,
-		`(let ((f plain) (x 1)) (f x))`:     `(let ((#1 plain) (#2 1)) (#1 #2))`,
-		`(let ((f same) (x 1)) (f x))`:      `(let ((f same) (x 1)) (f x))`,
-		`(list (lambda (x) x) same)`:        `(list (lambda (#1) #1) same)`,
-		`(flet ((f (x) x)) (f same))`:       `(flet ((#1 (#2) #2)) (#1 same))`,
+		`(lambda (f x) (f x) ((f 1) x))`:         `(lambda (#1 #2) (#1 #2) ((#1 1) #2))`,
+		`(let ((f plain) (x 1)) (f x))`:          `(let ((#1 plain) (#2 1)) (#1 #2))`,
+		`(let ((f same) (x 1)) (f x))`:           `(let ((f same) (x 1)) (f x))`,
+		`(list (lambda (x) x) same)`:             `(list (lambda (#1) #1) same)`,
+		`(flet ((f (x) x)) (f same))`:            `(flet ((#1 (#2) #2)) (#1 same))`,
 		`(let ((a 1)) (expr (let ((%1 a)) %1)))`: `(let ((#1 1)) (expr (let ((%1 #1)) %1)))`,
 		// Code that fails is not read as code that works.
 		`(lambda (a a) a)`:      `(lambda (a a) a)`,
@@ -118,6 +118,17 @@ func TestCanonicalTextDifferent(t *testing.T) {
 		{`(let ((x 1) (y 2) (m reads-x)) (m))`, `(let ((y 1) (x 2) (m reads-x)) (m))`},
 		{`(let ((x 1) (y 2)) ((function reads-x)))`, `(let ((y 1) (x 2)) ((function reads-x)))`},
 		{`(lambda (a a) a)`, `(lambda (a b) b)`},
+		// eval runs its argument in the scope around the call.
+		{`(let ((x 1) (y 2)) (eval '(reads-x)))`, `(let ((y 1) (x 2)) (eval '(reads-x)))`},
+		{`(let ((x 1) (y 2)) (eval (helper)))`, `(let ((y 1) (x 2)) (eval (helper)))`},
+		{`(let ((x 1) (y 2) (e eval)) (e (helper)))`, `(let ((y 1) (x 2) (e eval)) (e (helper)))`},
+		// A macro that is a value, or defined below its use, or qualified.
+		{`(let ((x 1) (y 2)) (macrolet ((m () (helper))) (let ((f m)) (f))))`, `(let ((y 1) (x 2)) (macrolet ((m () (helper))) (let ((f m)) (f))))`},
+		{`(let ((x 1) (y 2)) (macrolet ((m () (helper))) ((function m))))`, `(let ((y 1) (x 2)) (macrolet ((m () (helper))) ((function m))))`},
+		{`(progn (defun g () (let ((f m) (x 1) (y 2)) (f))) (defmacro m () (helper)))`, `(progn (defun g () (let ((f m) (y 1) (x 2)) (f))) (defmacro m () (helper)))`},
+		{`(let ((x 1) (y 2)) (flet ((f () 1)) (f) (set! f reads-x)))`, `(let ((y 1) (x 2)) (flet ((f () 1)) (f) (set! f reads-x)))`},
+		{`(progn (defmacro m () (helper)) (let ((x 1) (y 2)) (user:m)))`, `(progn (defmacro m () (helper)) (let ((y 1) (x 2)) (user:m)))`},
+		{`(let ((x 1) (y 2)) (set! plain reads-x) (plain))`, `(let ((y 1) (x 2)) (set! plain reads-x) (plain))`},
 		{`#^(f %1)`, `#^(f %2)`},
 	} {
 		a, b := canonical(t, env, readForm(t, env, tc[0]), nil), canonical(t, env, readForm(t, env, tc[1]), nil)
@@ -194,6 +205,13 @@ func TestCanonicalTextTooLarge(t *testing.T) {
 	loop := lisp.SExpr([]*lisp.LVal{lisp.Symbol("list"), nil})
 	loop.Cells[1] = loop
 	_, err = env.CanonicalText(loop, nil)
+	require.Error(t, err)
+	// Few nodes, and each writes out a long string.
+	form = lisp.String(strings.Repeat("a", 1<<20))
+	for range 10 {
+		form = lisp.SExpr([]*lisp.LVal{lisp.Symbol("list"), form, form})
+	}
+	_, err = env.CanonicalText(form, nil)
 	require.Error(t, err)
 }
 
@@ -289,4 +307,38 @@ func TestCanonicalTextFunctionScope(t *testing.T) {
 		_, err := env.CanonicalText(env.Get(lisp.Symbol(name)), nil)
 		require.Error(t, err, name)
 	}
+}
+
+// hostMap is an embedder's Map, which returns its entries in any order.
+type hostMap struct {
+	lisp.Map
+	err     *lisp.LVal
+	entries []*lisp.LVal
+}
+
+func (m hostMap) Len() int { return len(m.entries) }
+
+func (m hostMap) Entries(buf []*lisp.LVal) *lisp.LVal {
+	if m.err != nil {
+		return m.err
+	}
+	copy(buf, m.entries)
+	return lisp.Int(len(m.entries))
+}
+
+func TestCanonicalTextHostMap(t *testing.T) {
+	env := canonicalEnv(t)
+	entry := func(k string) *lisp.LVal { return lisp.QExpr([]*lisp.LVal{lisp.String(k), lisp.Int(1)}) }
+	a, b := entry("a"), entry("b")
+	form := func(m hostMap) *lisp.LVal {
+		return lisp.SExpr([]*lisp.LVal{lisp.Symbol("f"), lisp.SortedMapFromData(lisp.NewMapData(m))})
+	}
+	want := `(f #map('("a" 1) '("b" 1)))`
+	for _, entries := range [][]*lisp.LVal{{a, b}, {b, a}} {
+		got, err := env.CanonicalText(form(hostMap{entries: entries}), nil)
+		require.NoError(t, err)
+		assert.Equal(t, want, got)
+	}
+	_, err := env.CanonicalText(form(hostMap{entries: []*lisp.LVal{a}, err: lisp.Errorf("boom")}), nil)
+	require.ErrorContains(t, err, "boom")
 }

@@ -17,6 +17,7 @@ import (
 const (
 	maxCanonicalNodes = 1 << 20
 	maxCanonicalDepth = 10000
+	maxCanonicalBytes = 1 << 26
 )
 
 var errCanonicalSize = errors.New("canonical text: the code is too large or too deeply nested")
@@ -42,10 +43,10 @@ var errCanonicalSize = errors.New("canonical text: the code is too large or too 
 //   - a free name, such as a global function that form calls;
 //   - a &key parameter, which callers write, and a parameter of expr;
 //   - a local whose name is also in quoted data or a quasiquote template;
-//   - every local around a call of a macro, or of a special operator that
-//     a host registered.  A macro can read a local that its call does not
-//     name.  Expand form with MacroExpandAll first, so that these calls are
-//     gone.
+//   - every local around a call of eval, of a macro, or of a special
+//     operator that a host registered.  Each can read a local that its call
+//     does not name.  Expand form with MacroExpandAll first, so that the
+//     macro calls are gone.
 //
 // local, which may be nil, reports further names to number, wherever they
 // are in form.  It is for a form cut out of a larger one, which uses locals
@@ -63,12 +64,14 @@ var errCanonicalSize = errors.New("canonical text: the code is too large or too 
 //   - that a call is of a macro, when nothing says so: env does not define
 //     its head, or the head is a local that a caller gave a macro as its
 //     value.  Such a call is read as a call of a function;
-//   - a use of a local by code that builds a symbol from a string and
-//     evaluates it.
+//   - a use of a local through a symbol that form does not hold.  funcall,
+//     map and the like look a symbol up in the scope of their caller, so
+//     (funcall (f)) can call any local function by a name that f returns.
 //
 // CanonicalText does not evaluate or modify form.  It returns an error when
-// form is too large, or holds a value with no text of its own: a native
-// value, an error, or a function that is not a registered builtin.  Text is
+// form or its text is too large, or when form holds a value with no text of
+// its own: a native value, an error, or a function that is not a registered
+// builtin.  Text is
 // for comparing within one elps version: another can write it another way.
 func (env *LEnv) CanonicalText(form *LVal, local func(name string) bool) (string, error) {
 	c := &canonicalizer{
@@ -77,6 +80,7 @@ func (env *LEnv) CanonicalText(form *LVal, local func(name string) bool) (string
 		resolve: env.Get,
 		kept:    map[string]bool{lambdalist.Blank: true, TrueSymbol: true, FalseSymbol: true},
 		macros:  make(map[string]bool),
+		rebound: make(map[string]bool),
 		names:   make(map[string]string),
 	}
 	if form.Type == LFun {
@@ -95,11 +99,11 @@ func (env *LEnv) CanonicalText(form *LVal, local func(name string) bool) (string
 	if err != nil {
 		return "", err
 	}
-	c.walk(code)
-	// A macro used as a value can be what a call with a computed head calls.
-	c.strict = c.macroValue && c.unknownCall
-	if c.strict || len(c.macros) > 0 {
-		// The first walk read the calls before it had seen all the macros.
+	for c.changed = true; c.changed; {
+		// A walk reads calls before it has seen all the macros, so walk
+		// again until one learns nothing.  That is few times: a later walk
+		// goes into no form that the first did not.
+		c.changed = false
 		c.walk(code)
 	}
 	eachSymbol(code, func(sym *LVal) {
@@ -170,8 +174,9 @@ type canonicalizer struct {
 	// those of them that are in values inside the code.
 	written map[string]bool
 	data    []string
-	// macros holds the names that a defmacro in the form defines.
-	macros map[string]bool
+	// macros holds the names that a defmacro in the form defines, without
+	// their packages, and rebound the names that a set! in it changes.
+	macros, rebound map[string]bool
 	// names holds the numbers of the names local reports.
 	names  map[string]string
 	scopes []canonicalScope
@@ -180,11 +185,12 @@ type canonicalizer struct {
 	count  int
 	// opaque is how many of scopes have had all their names kept.
 	opaque int
-	// macroValue says that a macro or special operator is used as a value,
-	// and unknownCall that the head of a call is computed or a local.
-	macroValue, unknownCall bool
-	// strict reads such a call as a macro call.
-	strict bool
+	// macroValue says that a macro or special operator is used as a value.
+	// Then a call whose head is computed, or a variable, can be a call of it.
+	macroValue bool
+	// changed says that this walk added to macros or rebound, or set
+	// macroValue.
+	changed bool
 }
 
 // charge counts one value at depth against the limits.
@@ -238,7 +244,11 @@ func (c *canonicalizer) keepData(v *LVal, depth int) error {
 		c.macroValue = c.macroValue || v.IsSpecialFun()
 		return nil
 	case ShapeMap:
-		for _, pair := range v.MapEntries().Cells {
+		pairs, err := canonicalPairs(v)
+		if err != nil {
+			return err
+		}
+		for _, pair := range pairs {
 			if err := c.keepData(pair, depth+1); err != nil {
 				return err
 			}
@@ -259,6 +269,17 @@ func (c *canonicalizer) keepData(v *LVal, depth int) error {
 		// write refuses these.
 	}
 	return nil
+}
+
+// canonicalPairs returns the entries of the map v in the order of its keys.
+// The Map of an embedder can return them in any order, or fail.
+func canonicalPairs(v *LVal) ([]*LVal, error) {
+	entries := v.MapEntries()
+	if entries.IsError() {
+		return nil, errorOf(entries)
+	}
+	sortMapEntriesByKey(entries.Cells)
+	return entries.Cells, nil
 }
 
 // walk resolves the names in code, a tree that copy made.
@@ -287,31 +308,50 @@ func (c *canonicalizer) lookup(name string) *canonicalBinding {
 	return nil
 }
 
-// isMacro reports whether sym, a free name, is bound to a macro or a
-// special operator.
+// isMacro reports whether sym, a free name, is bound to a macro, a special
+// operator or eval.  Each can use a local that its call does not name: eval
+// runs its argument in the scope of the caller.
 func (c *canonicalizer) isMacro(sym *LVal) bool {
-	if c.macros[sym.Str] {
+	if c.macros[unqualified(sym.Str)] {
 		return true
 	}
 	v := c.resolve(sym)
-	return v.Type == LFun && v.IsSpecialFun()
+	if v.Type != LFun {
+		return false
+	}
+	reg := c.env.Runtime.Registry
+	pkg, name, _ := reg.RegisteredBuiltinName(v)
+	return v.IsSpecialFun() || pkg == reg.Lang && name == "eval"
+}
+
+// unqualified returns name without its package.
+func unqualified(name string) string {
+	return name[strings.LastIndexByte(name, ':')+1:]
 }
 
 // callsMacro reports whether a call without a known operator can be a call
-// of a macro, which reads its arguments as syntax.
+// of what isMacro describes.
 func (c *canonicalizer) callsMacro(call *LVal) bool {
 	head := call.Cells[0]
-	if head.Type == LSymbol && !head.quoted {
-		b := c.lookup(head.Str)
-		if b == nil {
-			return c.isMacro(head)
-		}
-		if b.function || b.macro {
-			return b.macro
-		}
+	if head.Type != LSymbol || head.quoted {
+		return c.macroValue
 	}
-	c.unknownCall = true
-	return c.strict
+	b := c.lookup(head.Str)
+	switch {
+	case b == nil && c.isMacro(head), b != nil && b.macro:
+		return true
+	case c.rebound[head.Str]:
+		return c.macroValue
+	}
+	return b != nil && !b.function && c.macroValue
+}
+
+// learn records a fact that can change how a walk reads calls.
+func (c *canonicalizer) learn(facts map[string]bool, name string) {
+	if !facts[name] {
+		facts[name] = true
+		c.changed = true
+	}
 }
 
 // keepScopes keeps the name of every local that code here can use.
@@ -344,13 +384,16 @@ func (c *canonicalizer) visit(n *WalkNode) bool {
 			break // not resolved: the name stays
 		}
 		c.uses[n.Node] = b
-		if b == nil && !n.Head && c.isMacro(n.Node) {
+		if n.Event == WalkSet {
+			c.learn(c.rebound, n.Node.Str)
+		} else if !n.Head && !c.macroValue && (b == nil && c.isMacro(n.Node) || b != nil && b.macro) {
 			c.macroValue = true
+			c.changed = true
 		}
 	case WalkDefine:
 		c.uses[n.Node] = nil
 		if specialFormKind(n.Op) == kindDefmacro {
-			c.macros[n.Node.Str] = true
+			c.learn(c.macros, unqualified(n.Node.Str))
 		}
 	case WalkLiteral, WalkData, walkEnd, walkFormalsOccurrence:
 	}
@@ -401,6 +444,13 @@ func eachSymbol(v *LVal, fn func(*LVal)) {
 // differ get texts that differ, so each value whose printed form could be
 // read as another's starts with a # and its type.  No symbol starts with #.
 func (c *canonicalizer) write(v *LVal) error {
+	size := len(v.Str)
+	if v.Type == LBytes {
+		size = len(v.Bytes())
+	}
+	if c.out.Len()+size > maxCanonicalBytes {
+		return errCanonicalSize
+	}
 	if v.quoted {
 		c.out.WriteByte('\'')
 	}
@@ -435,7 +485,11 @@ func (c *canonicalizer) write(v *LVal) error {
 	case LArray:
 		return c.writeCells("#array(", v.Cells)
 	case LSortMap:
-		return c.writeCells("#map(", v.MapEntries().Cells)
+		pairs, err := canonicalPairs(v)
+		if err != nil {
+			return err
+		}
+		return c.writeCells("#map(", pairs)
 	case LTaggedVal:
 		return c.writeCells("#tagged:"+strconv.Quote(v.Str)+"(", v.Cells)
 	case LInvalid, LError, LNative, LMarkTerminal, LMarkTailRec, LMarkMacExpand, LTypeMax:

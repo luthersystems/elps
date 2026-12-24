@@ -2768,6 +2768,9 @@ unexpanded code is not compared by much more than its text. The form must be
 expanded and compared in the package it runs in, because its heads are looked
 up there.
 
+A call of `eval` does the same, because it runs its argument in the scope of
+its caller.
+
 These names also stay as written: a `&key` parameter, which callers write, a
 parameter of `expr`, and a local whose name is also in quoted data or in a
 quasiquote template.
