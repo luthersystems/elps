@@ -18,6 +18,9 @@ const (
 	maxCanonicalNodes = 1 << 20
 	maxCanonicalDepth = 10000
 	maxCanonicalBytes = 1 << 26
+	// maxCanonicalLookups limits the scopes searched for names, which is
+	// uses times nesting and so can be large within the other limits.
+	maxCanonicalLookups = 1 << 26
 )
 
 var errCanonicalSize = errors.New("canonical text: the code is too large or too deeply nested")
@@ -67,7 +70,8 @@ var errCanonicalSize = errors.New("canonical text: the code is too large or too 
 //     Such a call is read as a call of a function;
 //   - a use of a local through a symbol that form does not hold.  funcall,
 //     map and the like look a symbol up in the scope of their caller, so
-//     (funcall (f)) can call any local function by a name that f returns.
+//     (funcall (f)) can call a function by a name that f returns, and a
+//     builtin of a host can evaluate its argument in that scope.
 //
 // CanonicalText does not evaluate or modify form.  It returns an error when
 // form or its text is too large, or when form holds a value with no text of
@@ -79,6 +83,7 @@ func (env *LEnv) CanonicalText(form *LVal, local func(name string) bool) (string
 		env:     env,
 		local:   local,
 		resolve: env.Get,
+		global:  env.GetGlobal,
 		kept:    map[string]bool{lambdalist.Blank: true, TrueSymbol: true, FalseSymbol: true},
 		macros:  make(map[string]bool),
 		names:   make(map[string]string),
@@ -94,6 +99,7 @@ func (env *LEnv) CanonicalText(form *LVal, local func(name string) bool) (string
 			return "", fmt.Errorf("canonical text: unknown package: %q", form.Package())
 		}
 		c.resolve = closureResolver(env.Runtime.Registry, pkg, form.funEnv())
+		c.global = closureResolver(env.Runtime.Registry, pkg, nil)
 		head := Symbol(env.Runtime.Registry.Lang + ":lambda")
 		form = Cells{head, SExpr(form.Cells[0].Cells)}.Append(form.Cells[1:]...).SExpr()
 	}
@@ -102,10 +108,13 @@ func (env *LEnv) CanonicalText(form *LVal, local func(name string) bool) (string
 		return "", err
 	}
 	c.walk(code)
+	if c.lookups > maxCanonicalLookups {
+		return "", errCanonicalSize
+	}
 	eachSymbol(code, func(sym *LVal) {
 		if b, ok := c.uses[sym]; !ok {
 			c.written[sym.Str] = true
-			c.verbatim = c.verbatim || c.opensScope(c.resolve(sym))
+			c.verbatim = c.verbatim || c.namesEval(sym)
 		} else if b == nil && c.isMacro(sym) {
 			c.verbatim = true
 		}
@@ -160,9 +169,11 @@ type canonicalScope struct {
 // copy in which each node is in one place, so a node says which occurrence
 // of a name it is.
 type canonicalizer struct {
-	env     *LEnv
-	resolve func(sym *LVal) *LVal
-	local   func(string) bool
+	env *LEnv
+	// resolve returns what a symbol is bound to where the form is, and
+	// global what it is bound to outside any function, as funcall reads it.
+	resolve, global func(sym *LVal) *LVal
+	local           func(string) bool
 	// uses maps each symbol node the walk resolved to its binding, or to
 	// nil when it is free.
 	uses map[*LVal]*canonicalBinding
@@ -179,6 +190,8 @@ type canonicalizer struct {
 	out    strings.Builder
 	nodes  int
 	count  int
+	// lookups is how many scopes were searched for names.
+	lookups int
 	// verbatim says that no name is numbered, because the form can use a
 	// local that it does not show.  It is one answer for the whole form: a
 	// macro is a value, which code can store in one place and call in
@@ -250,7 +263,7 @@ func (c *canonicalizer) keepData(v *LVal, depth int) error {
 	case ShapeLeaf:
 		if v.Type == LSymbol {
 			c.written[v.Str] = true
-			c.verbatim = c.verbatim || c.opensScope(c.resolve(v))
+			c.verbatim = c.verbatim || c.namesEval(v)
 		}
 		return nil
 	case ShapeList, ShapeArray, ShapeTagged:
@@ -283,11 +296,18 @@ func (c *canonicalizer) walk(code *LVal) {
 		Visit:     c.visit,
 		MaxDepth:  maxCanonicalDepth,
 		KeepGoing: true,
+		step: func() *LVal {
+			if c.lookups > maxCanonicalLookups {
+				return Error(errCanonicalSize)
+			}
+			return nil
+		},
 	}
 	w.Walk(code)
 }
 
 func (c *canonicalizer) lookup(name string) *canonicalBinding {
+	c.lookups += len(c.scopes)
 	for i := len(c.scopes) - 1; i >= 0; i-- {
 		if b := c.scopes[i].names[name]; b != nil {
 			return b
@@ -306,9 +326,15 @@ func (c *canonicalizer) isMacro(sym *LVal) bool {
 	return v.Type == LFun && v.IsSpecialFun() || c.opensScope(v)
 }
 
+// namesEval reports whether sym, a symbol in data, names what opensScope
+// reports.  Those are functions, so the name can become a call: (funcall
+// 'eval form).
+func (c *canonicalizer) namesEval(sym *LVal) bool {
+	return c.opensScope(c.resolve(sym)) || c.opensScope(c.global(sym))
+}
+
 // opensScope reports whether v is eval, or builtin, which returns eval when
-// it is given its name.  They are functions, so a name of one in data can
-// become a call: (funcall 'eval form).
+// it is given its name.
 func (c *canonicalizer) opensScope(v *LVal) bool {
 	reg := c.env.Runtime.Registry
 	pkg, name, _ := reg.RegisteredBuiltinName(v)
@@ -355,22 +381,23 @@ func (c *canonicalizer) visit(n *WalkNode) bool {
 
 func (c *canonicalizer) bind(n *WalkNode) {
 	name := n.Node.Str
-	if len(c.scopes) == 0 {
-		return // not a local; the name stays
+	if len(c.scopes) == 0 || strings.Contains(name, ":") {
+		return // not a local, whatever let accepts; the name stays
+	}
+	if strings.HasPrefix(name, "&") || strings.HasPrefix(name, "%") {
+		// The first cannot be bound, and code that fails must not read as
+		// code that works.  expr counts its parameters by the % names in
+		// its body, those that a let binds again included.
+		c.kept[name] = true
 	}
 	top := c.scopes[len(c.scopes)-1]
-	switch {
-	case strings.Contains(name, ":"), strings.HasPrefix(name, "&"), strings.HasPrefix(name, "%"):
-		// The first two cannot be bound, and code that fails must not
-		// read as code that works.  expr counts its parameters by the
-		// % names in its body, those that a let binds again included.
-		c.kept[name] = true
-	case top.names[name] != nil:
-		// Bound twice in one place, which is an error in a lambda list.
-		c.kept[name] = true
+	b := top.names[name]
+	if b == nil {
+		b = &canonicalBinding{macro: !top.function && specialFormKind(n.Op) == kindMacrolet}
+		top.names[name] = b
 	}
-	b := &canonicalBinding{macro: !top.function && specialFormKind(n.Op) == kindMacrolet}
-	top.names[name] = b
+	// A name bound twice in one scope is one variable in a let*, and an
+	// error in a lambda list.  One number for both shows either.
 	c.uses[n.Node] = b
 }
 

@@ -86,8 +86,10 @@ func TestCanonicalText(t *testing.T) {
 		// In data, the name of a macro is a symbol like any other.
 		`(let ((x 1)) (get x 'when))`:            `(let ((#1 1)) (get #1 'when))`,
 		`(let ((a 1)) (expr (let ((%1 a)) %1)))`: `(let ((#1 1)) (expr (let ((%1 #1)) %1)))`,
+		// A let* has one scope, so f reads the second a.
+		`(let* ((a 1) (f (lambda () a)) (a 2)) (f))`: `(let* ((#1 1) (#2 (lambda () #1)) (#1 2)) (#2))`,
 		// Code that fails is not read as code that works.
-		`(lambda (a a) a)`:      `(lambda (a a) a)`,
+		`(lambda (a a) a)`:      `(lambda (#1 #1) #1)`,
 		`(lambda (true) true)`:  `(lambda (true) true)`,
 		`(list 1 1.0 -2 "a b")`: `(list 1 #float:0x1p+00 -2 "a b")`,
 	} {
@@ -122,6 +124,8 @@ func TestCanonicalTextDifferent(t *testing.T) {
 		{`(let ((x 1) (y 2)) (eval '(reads-x)))`, `(let ((y 1) (x 2)) (eval '(reads-x)))`},
 		{`(let ((x 1) (y 2)) (eval (helper)))`, `(let ((y 1) (x 2)) (eval (helper)))`},
 		{`(let ((x 1) (y 2) (e eval)) (e (helper)))`, `(let ((y 1) (x 2) (e eval)) (e (helper)))`},
+		{`(let ((x 1) (y 2) (user:reads-x 3)) (user:reads-x))`, `(let ((y 1) (x 2) (user:reads-x 3)) (user:reads-x))`},
+		{`(let* ((a 1) (f (lambda () a)) (a 2)) (f))`, `(let* ((a 1) (f (lambda () a)) (b 2)) (f))`},
 		// A macro that is a value, or defined below its use, or qualified.
 		{`(let ((x 1) (y 2)) (macrolet ((m () (helper))) (let ((f m)) (f))))`, `(let ((y 1) (x 2)) (macrolet ((m () (helper))) (let ((f m)) (f))))`},
 		{`(let ((x 1) (y 2)) (macrolet ((m () (helper))) ((function m))))`, `(let ((y 1) (x 2)) (macrolet ((m () (helper))) ((function m))))`},
@@ -215,6 +219,17 @@ func TestCanonicalTextTooLarge(t *testing.T) {
 	loop := lisp.SExpr([]*lisp.LVal{lisp.Symbol("list"), nil})
 	loop.Cells[1] = loop
 	_, err = env.CanonicalText(loop, nil)
+	require.Error(t, err)
+	// Many uses inside many scopes.
+	uses := []*lisp.LVal{lisp.Symbol("f")}
+	for range 50000 {
+		uses = append(uses, lisp.Symbol("x"))
+	}
+	form = lisp.SExpr(uses)
+	for range 4000 {
+		form = lisp.SExpr([]*lisp.LVal{lisp.Symbol("lambda"), lisp.SExpr(nil), lisp.SExpr([]*lisp.LVal{lisp.Symbol("f"), lisp.Symbol("x")}), form})
+	}
+	_, err = env.CanonicalText(form, nil)
 	require.Error(t, err)
 	// Few nodes, and each writes out a long string.
 	form = lisp.String(strings.Repeat("a", 1<<20))
@@ -317,6 +332,11 @@ func TestCanonicalTextFunctionScope(t *testing.T) {
 	fn = env.LoadString("l.lisp", `(labels ((reads-x (a) a)) (lambda (x) (reads-x x)))`)
 	require.Equal(t, lisp.LFun, fn.Type, "%v", fn)
 	assert.Equal(t, `(lisp:lambda (#1) (reads-x #1))`, canonical(t, env, fn, nil))
+
+	// funcall reads a symbol as a global, whatever the function captured.
+	fn = env.LoadString("e.lisp", `(let ((eval car)) (lambda (x y) (funcall 'eval (helper))))`)
+	require.Equal(t, lisp.LFun, fn.Type, "%v", fn)
+	assert.Equal(t, `(lisp:lambda (x y) (funcall 'eval (helper)))`, canonical(t, env, fn, nil))
 
 	for _, name := range []string{"car", "if", "same"} {
 		_, err := env.CanonicalText(env.Get(lisp.Symbol(name)), nil)
