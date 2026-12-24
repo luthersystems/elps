@@ -5,6 +5,7 @@ package perf
 import (
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/luthersystems/elps/astutil"
 	"github.com/luthersystems/elps/internal/codewalk"
@@ -173,6 +174,8 @@ type bodyScanner struct {
 	summary   *FunctionSummary
 	caller    string
 	loopDepth int
+	// lambdaDepth is the least loop depth of a function's body (walkOnce).
+	lambdaDepth int
 }
 
 func (s *bodyScanner) walk(expr *lisp.LVal, loopDepth int) {
@@ -199,13 +202,20 @@ func (s *bodyScanner) scanExpr(expr, _ *lisp.LVal, op string, _ int) bool {
 		return false
 	}
 
+	// A form that builds a function runs its body at the depth of the loop
+	// that can call it (walkOnce).  #^(f %) reads as (lisp:expr (f %)).
+	switch strings.TrimPrefix(head, "lisp:") {
+	case "lambda", "expr", "flet", "labels":
+		loopDepth = max(loopDepth, s.lambdaDepth)
+	}
+
 	// Check if this is a loop form
 	if ctx.loopSet[head] {
 		newDepth := loopDepth + 1
 		if newDepth > summary.MaxLoopDepth {
 			summary.MaxLoopDepth = newDepth
 		}
-		s.walkEvaluated(expr, newDepth)
+		s.walkLoop(head, expr, loopDepth, newDepth)
 		return false
 	}
 
@@ -263,6 +273,61 @@ func (s *bodyScanner) scanExpr(expr, _ *lisp.LVal, op string, _ int) bool {
 
 	s.walkEvaluated(expr, loopDepth)
 	return false
+}
+
+// walkLoop scans a loop form: what runs once per iteration at depth inner,
+// and what runs one time, before or after the loop, at depth outer.  That is
+// the sequence of a map, the starting value of a fold and the count of a
+// dotimes.  Counting them as inside the loop reported
+// (select 'list f (map 'list g xs)), two passes over xs, as O(N^2)
+// (luthersystems/elps#1097).
+//
+// A missed nested loop costs more than a warning too many, so what is not
+// certain to run once is at depth inner: a function argument that a call
+// builds, a form with fewer arguments than its function takes (thread-first
+// and thread-last add one, so the positions are not known), and all of a
+// loop keyword that the configuration adds.
+func (s *bodyScanner) walkLoop(head string, form *lisp.LVal, outer, inner int) {
+	args := form.Cells[1:]
+	fn := -1
+	switch head {
+	case "map", "select", "reject": // TYPE FN SEQ
+		fn = 1
+	case "foldl", "foldr": // FN INIT SEQ
+		fn = 0
+	case "dotimes": // (VAR COUNT [RESULT]) BODY...
+		if len(args) > 0 && args[0].Type == lisp.LSExpr && len(args[0].Cells) > 0 {
+			// The control list is not a call of VAR.
+			for _, once := range args[0].Cells[1:] {
+				s.walkOnce(once, outer, inner)
+			}
+			for _, body := range args[1:] {
+				s.walk(body, inner)
+			}
+			return
+		}
+	}
+	if fn < 0 || len(args) < 3 {
+		s.walkEvaluated(form, inner)
+		return
+	}
+	for i, arg := range args {
+		if i == fn {
+			s.walk(arg, inner)
+		} else {
+			s.walkOnce(arg, outer, inner)
+		}
+	}
+}
+
+// walkOnce scans an argument that a loop evaluates one time.  A function in
+// it is only built once: the loop can call it at each iteration, as a fold does
+// with a function it starts from, so its body is at least at depth inner.
+func (s *bodyScanner) walkOnce(expr *lisp.LVal, outer, inner int) {
+	previous := s.lambdaDepth
+	s.lambdaDepth = max(previous, inner)
+	s.walk(expr, outer)
+	s.lambdaDepth = previous
 }
 
 // walkEvaluated scans the children that form evaluates. It asks codewalk

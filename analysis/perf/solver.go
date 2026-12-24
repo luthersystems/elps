@@ -95,6 +95,12 @@ func Solve(graph *CallGraph, cfg *Config) ([]*SolvedFunction, []Issue) {
 			}
 		}
 
+		// The loops of the body count even when no call in the innermost
+		// one shows its depth, as in (foldl + 0 xs).  This comes after the
+		// calls: before them, a function that calls itself in a loop would
+		// add its own loop a second time.
+		sf.ScalingOrder = max(sf.ScalingOrder, fn.MaxLoopDepth)
+
 		// Cap recursive function scaling
 		if sf.InCycle && sf.ScalingOrder > cfg.MaxRecursionOrder {
 			sf.ScalingOrder = cfg.MaxRecursionOrder
