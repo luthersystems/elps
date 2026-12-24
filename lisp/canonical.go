@@ -71,7 +71,9 @@ var errCanonicalSize = errors.New("canonical text: the code is too large or too 
 //   - a use of a local through a symbol that form does not hold.  funcall,
 //     map and the like look a symbol up in the scope of their caller, so
 //     (funcall (f)) can call a function by a name that f returns, and a
-//     builtin of a host can evaluate its argument in that scope.
+//     builtin of a host can evaluate its argument in that scope;
+//   - the name of a local in printed code: an assert with no message puts
+//     its test in the error, and a function can be formatted as a string.
 //
 // CanonicalText does not evaluate or modify form.  It returns an error when
 // form or its text is too large, or when form holds a value with no text of
@@ -91,6 +93,7 @@ func (env *LEnv) CanonicalText(form *LVal, local func(name string) bool) (string
 		written: make(map[string]bool),
 	}
 	if form.Type == LFun {
+		c.writeStable(form)
 		if form.Builtin() != nil || form.IsSpecialFun() || form.funEnv() == nil || len(form.Cells) == 0 {
 			return "", errors.New("canonical text: the function is not a lambda")
 		}
@@ -292,7 +295,16 @@ func canonicalPairs(v *LVal) ([]*LVal, error) {
 // walk resolves the names in code, a tree that copy made.
 func (c *canonicalizer) walk(code *LVal) {
 	w := &CodeWalker{
-		SpecialOp: func(head *LVal) (string, bool) { return c.env.specialOpOf(c.resolve(head)) },
+		SpecialOp: func(head *LVal) (string, bool) {
+			v := c.resolve(head)
+			if v.Type != LFun || v.Builtin() == nil {
+				return "", false
+			}
+			if v.IsSpecialOp() && !v.funData().core {
+				return "host:" + registeredFunName(v), true // no kind: opaque
+			}
+			return c.env.specialOpOf(v)
+		},
 		Visit:     c.visit,
 		MaxDepth:  maxCanonicalDepth,
 		KeepGoing: true,
@@ -450,6 +462,7 @@ func (c *canonicalizer) write(v *LVal) error {
 		if !ok {
 			return errors.New("canonical text: the code holds a function that is not a registered builtin")
 		}
+		c.writeStable(v)
 		c.out.WriteString("#builtin:" + strconv.Quote(pkg) + ":" + strconv.Quote(name))
 		return nil
 	case LSExpr:
@@ -469,6 +482,14 @@ func (c *canonicalizer) write(v *LVal) error {
 	case LInvalid, LError, LNative, LMarkTerminal, LMarkTailRec, LMarkMacExpand, LTypeMax:
 	}
 	return fmt.Errorf("canonical text: the code holds a value of type %v", v.Type)
+}
+
+// writeStable marks the function v when stable marked it, since a host can
+// treat it differently (LEnv.CallStable).
+func (c *canonicalizer) writeStable(v *LVal) {
+	if IsStable(v) {
+		c.out.WriteString("#stable:")
+	}
 }
 
 func (c *canonicalizer) writeCells(open string, cells []*LVal) error {

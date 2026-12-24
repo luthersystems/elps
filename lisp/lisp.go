@@ -244,6 +244,13 @@ type funData struct {
 	// list of a direct call of such a function.
 	dropsList bool
 
+	// core is true for a special operator that elps itself defines.  A host
+	// can register its own under some of the same names (lateSpecialOps),
+	// in package lisp too, so neither the name nor the package tells them
+	// apart.  LEnv.CanonicalText needs to know, because it renames locals
+	// by what elps's operator does with its arguments.
+	core bool
+
 	// effect is the effect class of a builtin, macro or special operator:
 	// what calling it may do (lisp/stable.go).  Registration sets it from
 	// the definition's Effect method, and PackageRegistry.SetBuiltinEffect

@@ -35,6 +35,7 @@ func TestTemplatePlanFieldPolicy(t *testing.T) {
 			"shared":     "scalar: set only on the plan-owned copy of a builtin every VM shares, before publication (luthersystems/elps#1039; TestTemplateSharedBuiltinIdentity)",
 			"freeKeys":   "scalar: free-keyword key-section start, copied with the header (#745; TestFreeKeywordsTemplateParity)",
 			"positional": "scalar: cached positional shape of the formals, copied with the header (luthersystems/elps#944; TestPositionalShapeMatchesScan)",
+			"core":       "scalar: elps defines the special operator, copied with the header; a copy that lost it would only make CanonicalText keep more names",
 			"dropsList":  "scalar: the kernel operator or builtin drops its argument list, copied with the header; a copy that lost it would only allocate a list per call (lisp/calllist.go)",
 			"effect":     "scalar: the builtin's effect class, set at registration or by SetBuiltinEffect before the template is built, and read by the CallStable guard (TestStableSurvivesTemplate)",
 			"reg":        "shared-immutable: registration record, the header registration built; VMs read only its Str and package; shared so identity survives forks (#800; TestRegisteredBuiltinParity)",

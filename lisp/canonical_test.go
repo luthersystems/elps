@@ -338,6 +338,10 @@ func TestCanonicalTextFunctionScope(t *testing.T) {
 	require.Equal(t, lisp.LFun, fn.Type, "%v", fn)
 	assert.Equal(t, `(lisp:lambda (x y) (funcall 'eval (helper)))`, canonical(t, env, fn, nil))
 
+	stable := env.LoadString("s.lisp", `(stable (lambda (a) (car a)))`)
+	require.Equal(t, lisp.LFun, stable.Type, "%v", stable)
+	assert.Equal(t, `#stable:(lisp:lambda (#1) (car #1))`, canonical(t, env, stable, nil))
+
 	for _, name := range []string{"car", "if", "same"} {
 		_, err := env.CanonicalText(env.Get(lisp.Symbol(name)), nil)
 		require.Error(t, err, name)
