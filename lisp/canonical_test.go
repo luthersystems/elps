@@ -72,19 +72,19 @@ func TestCanonicalText(t *testing.T) {
 		`(let ((x 1) (y 2)) (list 'x y))`:                    `(let ((x 1) (#1 2)) (list 'x #1))`,
 		`(let ((x 1) (y 2)) (quasiquote (x (unquote y))))`:   `(let ((x 1) (#1 2)) (quasiquote (x (unquote #1))))`,
 		`(let ((x 1) (y 2)) (same (list x)) y)`:              `(let ((x 1) (y 2)) (same (list x)) y)`,
-		`(macrolet ((m (a) a)) (let ((x 1) (y 2)) (m x) y))`: `(macrolet ((m (#1) #1)) (let ((x 1) (y 2)) (m x) y))`,
+		`(macrolet ((m (a) a)) (let ((x 1) (y 2)) (m x) y))`: `(macrolet ((m (a) a)) (let ((x 1) (y 2)) (m x) y))`,
 		`(lambda (_ _ a) a)`:                                 `(lambda (_ _ #1) #1)`,
-		// A macro call can use any local around it, named or not.
-		`(let ((y 2)) (let ((x 1)) (reads-x) x) (let ((z 3)) z) y)`: `(let ((y 2)) (let ((x 1)) (reads-x) x) (let ((#1 3)) #1) y)`,
-		`(let ((x 1)) (macrolet ((m () (helper))) (m)))`:            `(let ((x 1)) (macrolet ((m () (helper))) (m)))`,
-		`(progn (f (lambda (x) (m))) (defmacro m () (helper)))`:     `(progn (f (lambda (x) (m))) (defmacro m () (helper)))`,
-		`(let ((x 1)) (thread-first x (if 1 2)))`:                   `(let ((x 1)) (thread-first x (if 1 2)))`,
-		// A computed head is a function unless a macro is used as a value.
-		`(lambda (f x) (f x) ((f 1) x))`:         `(lambda (#1 #2) (#1 #2) ((#1 1) #2))`,
-		`(let ((f plain) (x 1)) (f x))`:          `(let ((#1 plain) (#2 1)) (#1 #2))`,
-		`(let ((f same) (x 1)) (f x))`:           `(let ((f same) (x 1)) (f x))`,
-		`(list (lambda (x) x) same)`:             `(list (lambda (#1) #1) same)`,
-		`(flet ((f (x) x)) (f same))`:            `(flet ((#1 (#2) #2)) (#1 same))`,
+		// A form with a macro or eval in it can use a local it does not show.
+		`(let ((x 1)) (macrolet ((m () (helper))) (m)))`:        `(let ((x 1)) (macrolet ((m () (helper))) (m)))`,
+		`(let ((x 1)) (macrolet ((m () (helper))) x))`:          `(let ((#1 1)) (macrolet ((#2 () (helper))) #1))`,
+		`(progn (f (lambda (x) (m))) (defmacro m () (helper)))`: `(progn (f (lambda (x) (m))) (defmacro m () (helper)))`,
+		`(progn (f (lambda (x) x)) (defmacro m (y) y))`:         `(progn (f (lambda (#1) #1)) (defmacro m (#2) #2))`,
+		`(let ((x 1)) (thread-first x (if 1 2)))`:               `(let ((x 1)) (thread-first x (if 1 2)))`,
+		`(lambda (f x) (f x) ((f 1) x))`:                        `(lambda (#1 #2) (#1 #2) ((#1 1) #2))`,
+		`(let ((f plain) (x 1)) (f x))`:                         `(let ((#1 plain) (#2 1)) (#1 #2))`,
+		`(list (lambda (x) x) same)`:                            `(list (lambda (x) x) same)`,
+		// In data, the name of a macro is a symbol like any other.
+		`(let ((x 1)) (get x 'when))`:            `(let ((#1 1)) (get #1 'when))`,
 		`(let ((a 1)) (expr (let ((%1 a)) %1)))`: `(let ((#1 1)) (expr (let ((%1 #1)) %1)))`,
 		// Code that fails is not read as code that works.
 		`(lambda (a a) a)`:      `(lambda (a a) a)`,
@@ -128,6 +128,14 @@ func TestCanonicalTextDifferent(t *testing.T) {
 		{`(progn (defun g () (let ((f m) (x 1) (y 2)) (f))) (defmacro m () (helper)))`, `(progn (defun g () (let ((f m) (y 1) (x 2)) (f))) (defmacro m () (helper)))`},
 		{`(let ((x 1) (y 2)) (flet ((f () 1)) (f) (set! f reads-x)))`, `(let ((y 1) (x 2)) (flet ((f () 1)) (f) (set! f reads-x)))`},
 		{`(progn (defmacro m () (helper)) (let ((x 1) (y 2)) (user:m)))`, `(progn (defmacro m () (helper)) (let ((y 1) (x 2)) (user:m)))`},
+		{`(let ((x 1) (y 2)) (funcall eval '(reads-x)))`, `(let ((y 1) (x 2)) (funcall eval '(reads-x)))`},
+		{`(let ((x 1) (y 2)) (funcall 'eval (helper)))`, `(let ((y 1) (x 2)) (funcall 'eval (helper)))`},
+		{`(let ((x 1) (y 2)) (thread-last (helper) (funcall eval)))`, `(let ((y 1) (x 2)) (thread-last (helper) (funcall eval)))`},
+		{`(let ((x 1) (y 2)) ((builtin 'lisp:eval) (helper)))`, `(let ((y 1) (x 2)) ((builtin 'lisp:eval) (helper)))`},
+		{`(let ((f car)) (eval '(set! f reads-x)) (let ((x 1) (y 2)) (f)))`, `(let ((f car)) (eval '(set! f reads-x)) (let ((y 1) (x 2)) (f)))`},
+		{`(let ((f (same reads-x))) (let ((x 1) (y 2)) (f)))`, `(let ((f (same reads-x))) (let ((y 1) (x 2)) (f)))`},
+		{`(let ((x 1) (y 2)) (set! user:plain reads-x) (plain))`, `(let ((y 1) (x 2)) (set! user:plain reads-x) (plain))`},
+		{`(let ((x 1) (y 2)) (set 'plain reads-x) (plain))`, `(let ((y 1) (x 2)) (set 'plain reads-x) (plain))`},
 		{`(let ((x 1) (y 2)) (set! plain reads-x) (plain))`, `(let ((y 1) (x 2)) (set! plain reads-x) (plain))`},
 		{`#^(f %1)`, `#^(f %2)`},
 	} {
@@ -162,6 +170,8 @@ func TestCanonicalTextLocal(t *testing.T) {
 	local := func(name string) bool { return strings.HasPrefix(name, "flow.") }
 	got := canonical(t, env, readForm(t, env, `(f flow.b (lambda (a) (g a flow.a flow.b)) 'flow.a other)`), local)
 	assert.Equal(t, `(f #1 (lambda (#2) (g #2 #3 #1)) '#3 other)`, got)
+	got = canonical(t, env, readForm(t, env, `(f flow.b (reads-x))`), local)
+	assert.Equal(t, `(f flow.b (reads-x))`, got)
 }
 
 func TestCanonicalTextFunction(t *testing.T) {
@@ -274,6 +284,11 @@ func TestCanonicalTextValues(t *testing.T) {
 	for _, v := range []*lisp.LVal{values["array"], values["map"]} {
 		form := lisp.SExpr([]*lisp.LVal{lisp.Symbol("lambda"), symbols("a", "c"), v})
 		assert.Contains(t, canonical(t, env, form, nil), `(lambda (a #1) `)
+	}
+	// eval and macros as values in the code, not names.
+	for _, v := range []*lisp.LVal{fun("eval"), fun("if"), lisp.Array(nil, []*lisp.LVal{fun("eval")})} {
+		form := lisp.SExpr([]*lisp.LVal{lisp.Symbol("lambda"), symbols("a", "c"), v})
+		assert.Contains(t, canonical(t, env, form, nil), `(lambda (a c) `)
 	}
 	for name, v := range map[string]*lisp.LVal{
 		"native": lisp.Native(1),

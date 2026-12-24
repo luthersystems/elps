@@ -2763,13 +2763,12 @@ and leaves a global as it is. Printed code also shows `1` and `1.0` alike and
 cuts off deep lists. This text does neither.
 
 Expand the form with `MacroExpandAll` first. A macro can use a local that its
-call does not name, so every local around a macro call keeps its name, and
-unexpanded code is not compared by much more than its text. The form must be
-expanded and compared in the package it runs in, because its heads are looked
-up there.
-
-A call of `eval` does the same, because it runs its argument in the scope of
-its caller.
+call does not name, and `eval` can too, because it runs its argument in the
+scope of its caller. So a form that still uses a macro, `eval`, `builtin` or a
+special operator that a host registered keeps all its names. It is then
+compared as written: a renamed local shows as a change, and no change is
+missed. Expand and compare the form in the package it runs in, because its
+heads are looked up there.
 
 These names also stay as written: a `&key` parameter, which callers write, a
 parameter of `expr`, and a local whose name is also in quoted data or in a
