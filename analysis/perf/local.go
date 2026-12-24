@@ -204,8 +204,7 @@ func (s *bodyScanner) scanExpr(expr, _ *lisp.LVal, op string, _ int) bool {
 
 	// A form that builds a function runs its body at the depth of the loop
 	// that can call it (walkOnce).  #^(f %) reads as (lisp:expr (f %)).
-	switch strings.TrimPrefix(head, "lisp:") {
-	case "lambda", "expr", "flet", "labels":
+	if buildsFunction(head) {
 		loopDepth = max(loopDepth, s.lambdaDepth)
 	}
 
@@ -328,6 +327,17 @@ func (s *bodyScanner) walkOnce(expr *lisp.LVal, outer, inner int) {
 	s.lambdaDepth = max(previous, inner)
 	s.walk(expr, outer)
 	s.lambdaDepth = previous
+}
+
+// buildsFunction reports whether a form's body is that of a function it
+// builds.  The qualified spellings count too: the walker reads those as
+// calls, but they build a function all the same.
+func buildsFunction(head string) bool {
+	switch strings.TrimPrefix(head, "lisp:") {
+	case codewalk.OpLambda, codewalk.OpExpr, codewalk.OpFlet, codewalk.OpLabels:
+		return true
+	}
+	return false
 }
 
 // walkEvaluated scans the children that form evaluates. It asks codewalk
