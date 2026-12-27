@@ -41,7 +41,8 @@ func TestTemplatePlanFieldPolicy(t *testing.T) {
 		}},
 		{reflect.TypeFor[builtinCaptures](), map[string]string{
 			"values": "remapped: explicit capture graph", "code": "shared-immutable: stateless callback contract",
-			"name": "scalar: display name, copied into each fork (TestCapturedFunForks)",
+			"name":   "scalar: display name, copied into each fork (TestCapturedFunForks)",
+			"frozen": "scalar: set at construction when no capture can change; the function is then shared, not remapped (TestForksShareImmutableValidators)",
 		}},
 		{reflect.TypeFor[LEnv](), map[string]string{
 			"loc": "reset: transient evaluation location", "scope": "remapped: binding descriptors; empty scopes stay nil",

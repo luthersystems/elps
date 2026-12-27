@@ -24,3 +24,7 @@ var Captures any
 // TemplateShared holds a func(*lisp.LVal) bool, with the same
 // initialization contract as Env.
 var TemplateShared any
+
+// FreezeCaptures holds a func(*lisp.LVal), with the same initialization
+// contract as Env.
+var FreezeCaptures any

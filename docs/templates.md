@@ -91,6 +91,7 @@ lookup table, native clone callback, or foreign map factory.
 | --- | --- |
 | Transitively sealed code, read-only function formals/body vectors containing only sealed code, and the three singletons | Shared |
 | Mutable value headers, lexical scopes and explicit builtin captures | Fresh objects; indexed references preserve aliases and cycles |
+| Libschema validators whose constraints are all immutable | Shared, with their captures: a program often holds many of them, and copying each one was most of the cost of a VM that uses a schema |
 | List/array cells and byte storage | Fresh per backing group; exact overlapping views and capacity preserved |
 | Stock and JSON maps | Interpreter-owned storage; key policies, backing aliases and cycles preserved |
 | Mutable package metadata | Owned at publication, independently copied per instance |
