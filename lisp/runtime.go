@@ -610,13 +610,13 @@ func (r *Runtime) GenInternalID() uint64 {
 // Go macros should use NewGenSyms for their temporary bindings, and Go code
 // that names a value it builds should use GenInternalID.
 func (r *Runtime) GenSym() string {
-	// "gen" plus at least eight decimal digits, zero-padded, as
-	// fmt.Sprintf("gen%08d") produced; one allocation, the final string.
-	const zeros = "00000000"
+	// As fmt.Sprintf("gen%08d") produced; one allocation, the final string.
+	// ParseGenSym recognizes the name.
+	const zeros = genSymCounterZeros
 	var digits [20]byte // the full decimal range of uint64
 	d := strconv.AppendUint(digits[:0], uint64(r.gensym()), 10)
-	var buf [3 + len(zeros) + len(digits)]byte
-	name := append(buf[:0], "gen"...)
+	var buf [len(genSymCounterHint) + len(zeros) + len(digits)]byte
+	name := append(buf[:0], genSymCounterHint...)
 	if len(d) < len(zeros) {
 		name = append(name, zeros[len(d):]...)
 	}

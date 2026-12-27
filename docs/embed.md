@@ -797,7 +797,10 @@ The Lisp `gensym` builtin and `env.GenSym()` retain their history-dependent
 validator takes one: elps can then change how many names it uses without
 changing a program's output. Do the same in host code. A Go macro that calls
 `env.GenSym()` moves the numbers later `gensym` calls print. Use
-`NewGenSyms` for a macro's temporaries.
+`NewGenSyms` for a macro's temporaries. To tell a generated name from one an
+author chose, for example before you save or compare expanded code, call
+`lisp.ParseGenSym(name)`; do not match the spelling yourself, because elps
+owns it.
 
 Give a function your Go code builds a constant FID, one per constructor, as
 `CapturedFun` describes. A call frame of a function that no symbol is bound to

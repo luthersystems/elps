@@ -156,6 +156,35 @@ The limits of `NewGenSyms` apply to these macros too: separate expansions can
 share a name, and a printed expansion cannot be read back. The runtime
 counter gave neither limit, at the price below.
 
+## Recognizing a generated name
+
+`lisp.ParseGenSym(name)` says whether a name is spelled as one of elps's
+generators spells it, which generator, and its hint. It exists for a host that
+saves or compares macro-expanded code. Such a host must treat a generated name
+apart from one an author chose: the number in `gen00000012` changes when
+unrelated code calls `gensym` first, so a saved copy stops matching. Substrate
+kept its own copy of the spelling rules for this, and a change here would have
+broken that copy with no error. `ParseGenSym` uses the constants and the parser
+that write and read the names in elps.
+
+The two kinds are apart because a host does different things with them. A
+`CounterGenSym` depends on what ran before, so its number means nothing outside
+the runtime. An `ExpansionGenSym` depends only on the macro call, so it is the
+same in each run, but two expansions can share it.
+
+`ParseGenSym` reads only the spelling, which has two limits:
+
+- An author can write `gen00000001` in source. Only the `@` names are
+  reserved. If a host ignores the number in each `CounterGenSym`, it also
+  misses an edit that changes only that number, such as a call of
+  `gen00000001` that becomes a call of `gen00000002`.
+- A Go macro can build a temporary by hand under any name. `ParseGenSym` does
+  not know those.
+
+Comparing code by its bindings, and not by its spelling, would remove the first
+limit. That was built and dropped (luthersystems/elps#1099): it took about 500
+lines to catch an edit that needs a name nobody is likely to choose.
+
 ## Who may move the gensym counter
 
 Only the Lisp `gensym` builtin. A program can print or store what `gensym`
