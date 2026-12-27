@@ -3,8 +3,10 @@
 package lisp
 
 import (
+	"context"
 	"fmt"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -447,5 +449,129 @@ func BenchmarkSortedMapLiteral(b *testing.B) {
 		if v := env.Eval(expr); v.Type == LError {
 			b.Fatalf("sorted-map: %v", v)
 		}
+	}
+}
+
+// TestCopyMap pins what a caller of CopyMap relies on when it changes keys of
+// a map it does not own: every entry is there with its key type, the values
+// are the source's own, and a Set or Del on either map stays out of the other.
+func TestCopyMap(t *testing.T) {
+	src := SortedMap()
+	inner := MapOf("n", 1)
+	for _, kv := range [][2]*LVal{
+		{Int(7), String("int")}, {Symbol("sym"), String("symbol")}, {String("str"), inner}, {String("nil"), Nil()},
+	} {
+		if lerr := src.Map().Set(kv[0], kv[1]); lerr.IsError() {
+			t.Fatal(lerr)
+		}
+	}
+	before := src.String()
+	cp, err := src.CopyMap()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cp.String(); got != before {
+		t.Fatalf("copy is %s, want %s", got, before)
+	}
+	if got, _ := cp.Map().Get(String("str")); got != inner {
+		t.Errorf("the copy holds %p, want the source's own value %p", got, inner)
+	}
+
+	cp.Map().Set(String("str"), Int(2))
+	cp.Map().Set(String("new"), Int(3))
+	cp.Map().Del(Int(7))
+	if got := src.String(); got != before {
+		t.Errorf("writes to the copy changed the source: %s, want %s", got, before)
+	}
+	changed := cp.String()
+	src.Map().Set(String("later"), Int(4))
+	src.Map().Del(Symbol("sym"))
+	if got := cp.String(); got != changed {
+		t.Errorf("writes to the source changed the copy: %s, want %s", got, changed)
+	}
+}
+
+// TestCopyMapMakesNoRuntimeCheck pins the reason CopyMap exists beside
+// MapAssoc: it copies where MapAssoc refuses, so a write that must not stop
+// halfway needs no second copy loop.
+func TestCopyMapMakesNoRuntimeCheck(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for name, env := range map[string]*LEnv{"cancelled": NewEnv(nil), "over the allocation limit": NewEnv(nil)} {
+		t.Run(name, func(t *testing.T) {
+			if name == "cancelled" {
+				env.evalCtx = ctx
+			} else {
+				env.Runtime.MaxAlloc = 1
+			}
+			m := MapOf("a", 1, "b", 2)
+			if _, err := env.MapAssoc(m, String("a"), Int(1)); err == nil {
+				t.Fatal("MapAssoc did not refuse, so this case tests nothing")
+			}
+			cp, err := m.CopyMap()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, want := cp.String(), m.String(); got != want {
+				t.Errorf("copy is %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+// failingMap is a custom Map whose entries cannot be listed.
+type failingMap struct{ entriesOnlyMap }
+
+func (*failingMap) Entries([]*LVal) *LVal { return Errorf("listing failed") }
+
+// collidingMap is a custom Map that lists a string and a symbol of one
+// spelling, which a sorted-map holds as one key.
+type collidingMap struct{ entriesOnlyMap }
+
+func (*collidingMap) Len() int { return 2 }
+func (*collidingMap) Entries(buf []*LVal) *LVal {
+	buf[0] = QExpr([]*LVal{String("a"), Int(1)})
+	buf[1] = QExpr([]*LVal{Symbol("a"), Int(2)})
+	return Int(2)
+}
+
+// TestCopyMapOfNilBacking pins that the copy of a map with no backing takes
+// writes: a caller of CopyMap writes to the copy next.
+func TestCopyMapOfNilBacking(t *testing.T) {
+	for name, m := range map[string]*LVal{"nil data": SortedMapFromData(nil), "nil Map": SortedMapFromData(NewMapData(nil))} {
+		t.Run(name, func(t *testing.T) {
+			cp, err := m.CopyMap()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if lerr := cp.Map().Set(String("a"), Int(1)); lerr.IsError() || cp.Len() != 1 {
+				t.Errorf("Set on the copy returned %s and left %d entries, want 1", lerr, cp.Len())
+			}
+		})
+	}
+}
+
+// TestCopyMapErrors pins that CopyMap reports what it cannot copy.  A loop
+// over LVal.All ends early on a failing custom map and leaves a partial copy.
+func TestCopyMapErrors(t *testing.T) {
+	failing := SortedMapFromData(NewMapData(&failingMap{entriesOnlyMap{m: map[string]*LVal{"x": Int(1)}}}))
+	for name, tc := range map[string]struct {
+		v    *LVal
+		want string
+	}{
+		"nil value":          {Nil(), "value is not a sorted-map: list"},
+		"string":             {String("x"), "value is not a sorted-map: string"},
+		"failing custom map": {failing, "listing failed"},
+		"colliding keys":     {SortedMapFromData(NewMapData(&collidingMap{})), "2 entries have only 1 distinct keys"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cp, err := tc.v.CopyMap()
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error is %v, want one that contains %q", err, tc.want)
+			}
+			if cp != nil {
+				t.Errorf("got a map %s with the error", cp)
+			}
+		})
 	}
 }

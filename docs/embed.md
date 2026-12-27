@@ -989,6 +989,13 @@ Where `(keys m)` would fail (m not a map, or larger than `MaxAlloc`),
 `MapRange` returns that error, an `*ErrorVal` with the same message, and
 calls `fn` for nothing; otherwise it returns nil. It charges no step and makes no context check.
 
+`m.CopyMap() (*lisp.LVal, error)` returns a new map that shares its values
+with `m`. Use it before you change some keys of a map you do not own. It is the
+copy `assoc` makes, but it sets no key and makes no context or allocation
+check, so it cannot stop an operation that must finish. To refuse a cancelled
+evaluation or a map above `MaxAlloc`, call `env.CheckContext()` and
+`env.CheckAlloc(m.Len())` first. To copy the values too, use `env.DeepCopy`.
+
 **Steps and cancellation.** See "Charging steps from a Go builtin" below:
 `env.Step()`, `lisp.ChargeStartedKiB`, `lisp.ChargeRecord` and
 `env.CheckContext()`.
