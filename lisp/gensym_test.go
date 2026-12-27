@@ -248,3 +248,71 @@ func TestGenSymsSharedArgumentIsLinear(t *testing.T) {
 	}
 	assert.Equal(t, "tmp@2@1", lisp.NewGenSyms(lisp.SExpr([]*lisp.LVal{v})).Symbol("tmp").Str)
 }
+
+func TestParseGenSym(t *testing.T) {
+	for _, tc := range []struct {
+		name, hint string
+		kind       lisp.GenSymKind
+	}{
+		{"gen00000001", "gen", lisp.CounterGenSym},
+		{"gen99999999", "gen", lisp.CounterGenSym},
+		{"gen100000000", "gen", lisp.CounterGenSym},
+		{"gen18446744073709551615", "gen", lisp.CounterGenSym},
+		{"tmp@1@1", "tmp", lisp.ExpansionGenSym},
+		{"expected@0@1", "expected", lisp.ExpansionGenSym},
+		{"@12@34", "", lisp.ExpansionGenSym},
+		{"a@b@2@3", "a@b", lisp.ExpansionGenSym},
+		{"gen00000001@1@1", "gen00000001", lisp.ExpansionGenSym},
+		{"tmp@18446744073709551615@1", "tmp", lisp.ExpansionGenSym},
+
+		{"", "", lisp.NotGenSym},
+		{"gen", "", lisp.NotGenSym},
+		{"gen0000001", "", lisp.NotGenSym},
+		{"gen00000000", "", lisp.NotGenSym},
+		{"gen000000001", "", lisp.NotGenSym},
+		{"gen0000000x", "", lisp.NotGenSym},
+		{"gen18446744073709551616", "", lisp.NotGenSym},
+		{"xgen00000001", "", lisp.NotGenSym},
+		{"user:gen00000001", "", lisp.NotGenSym},
+		{"generate", "", lisp.NotGenSym},
+		{"tmp@1", "", lisp.NotGenSym},
+		{"tmp@@1", "", lisp.NotGenSym},
+		{"tmp@1@0", "", lisp.NotGenSym},
+		{"tmp@1@", "", lisp.NotGenSym},
+		{"tmp@01@1", "", lisp.NotGenSym},
+		{"tmp@00@1", "", lisp.NotGenSym},
+		{"tmp@x@1", "", lisp.NotGenSym},
+		{"user:tmp@1@1", "", lisp.NotGenSym},
+	} {
+		hint, kind := lisp.ParseGenSym(tc.name)
+		assert.Equal(t, tc.kind, kind, tc.name)
+		assert.Equal(t, tc.hint, hint, tc.name)
+	}
+}
+
+// ParseGenSym must know every name a generator writes, so that a change to a
+// spelling fails here and not in a host that saved the names.
+func TestParseGenSymKnowsEveryGenerator(t *testing.T) {
+	env := newGenSymsEnv(t)
+	check := func(name, hint string, kind lisp.GenSymKind) {
+		t.Helper()
+		gotHint, gotKind := lisp.ParseGenSym(name)
+		assert.Equal(t, kind, gotKind, name)
+		assert.Equal(t, hint, gotHint, name)
+	}
+	check(env.Runtime.GenSym(), "gen", lisp.CounterGenSym)
+	check(env.GenSym().Str, "gen", lisp.CounterGenSym)
+	check(env.LoadString("g.lisp", `(gensym)`).Str, "gen", lisp.CounterGenSym)
+
+	args := lisp.Nil()
+	for range 12 {
+		g := lisp.NewGenSyms(args)
+		var sym *lisp.LVal
+		for range 12 {
+			sym = g.Symbol("tmp")
+			check(sym.Str, "tmp", lisp.ExpansionGenSym)
+		}
+		check(g.Symbol("").Str, "", lisp.ExpansionGenSym)
+		args = lisp.SExpr([]*lisp.LVal{sym})
+	}
+}

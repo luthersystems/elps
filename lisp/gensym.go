@@ -130,16 +130,34 @@ func genSymLevelWalk(v *LVal, seen map[*LVal]struct{}) (uint64, int) {
 }
 
 func genSymNameLevel(name string) uint64 {
+	parts, _ := splitGenSym(name)
+	return parts.level
+}
+
+// expansionName is what splitGenSym reads from a hint@level@index name.
+type expansionName struct {
+	hint  string
+	level uint64
+}
+
+// splitGenSym splits a hint@level@index name, and reports whether name is
+// one.  Level 0 counts: NewGenSyms never writes it, but the testing macros'
+// fixed names use it (expected@0@1).
+func splitGenSym(name string) (expansionName, bool) {
 	last := strings.LastIndexByte(name, '@')
 	if last < 0 || genSymDecimal(name[last+1:]) == 0 {
-		return 0
+		return expansionName{}, false
 	}
 	prefix := name[:last]
 	sep := strings.LastIndexByte(prefix, '@')
 	if sep < 0 {
-		return 0
+		return expansionName{}, false
 	}
-	return genSymDecimal(prefix[sep+1:])
+	level := genSymDecimal(prefix[sep+1:])
+	if level == 0 && prefix[sep+1:] != "0" {
+		return expansionName{}, false
+	}
+	return expansionName{hint: prefix[:sep], level: level}, true
 }
 
 // genSymDecimal recognizes only the positive, canonical decimal fields Symbol
@@ -157,4 +175,66 @@ func genSymDecimal(s string) uint64 {
 		n = 10*n + uint64(c-'0')
 	}
 	return n
+}
+
+// genSymCounterHint and genSymCounterZeros spell the names of Runtime.GenSym:
+// the hint, then the counter padded with zeros to at least eight digits.
+// They are here, and not in GenSym, so that the code that writes the names
+// and the code that recognizes them (ParseGenSym) cannot drift apart.
+const (
+	genSymCounterHint  = "gen"
+	genSymCounterZeros = "00000000"
+)
+
+// GenSymKind says which of elps's generators has the spelling of a name.
+// The kinds are apart because the names depend on different things, which is
+// what decides whether a host can save one or compare it.
+type GenSymKind uint8
+
+const (
+	// NotGenSym is a name that no elps generator writes.
+	NotGenSym GenSymKind = iota
+	// CounterGenSym is genNNNNNNNN, from the Lisp gensym builtin,
+	// LEnv.GenSym and Runtime.GenSym.  The number counts every such call in
+	// the runtime, so unrelated code that runs earlier changes it.
+	CounterGenSym
+	// ExpansionGenSym is hint@level@index, from GenSyms and elps's own
+	// macros.  It depends only on the macro call, so two expansions can
+	// share one.
+	ExpansionGenSym
+)
+
+// ParseGenSym returns the hint that name starts with and which of elps's
+// generators spells its names that way.  The hint is "gen" for a
+// CounterGenSym, the one given to GenSyms.Symbol (possibly empty) for an
+// ExpansionGenSym, and "" for NotGenSym.
+//
+// It exists for a host that saves or compares macro-expanded code and must
+// treat generated names apart from those an author chose.  Such a host would
+// otherwise copy these rules and miss a change to them.
+//
+// It reads only the spelling.  The reader accepts gen00000001 in source, so
+// a CounterGenSym can be a name an author wrote.  Where that matters, ask
+// only about a name that a macro is known to have introduced.
+func ParseGenSym(name string) (string, GenSymKind) {
+	if d, ok := strings.CutPrefix(name, genSymCounterHint); ok && isGenSymCounter(d) {
+		return genSymCounterHint, CounterGenSym
+	}
+	// Symbol refuses a hint with a colon, so pkg:tmp@1@1 is not its name.
+	if parts, ok := splitGenSym(name); ok && strings.IndexByte(parts.hint, ':') < 0 {
+		return parts.hint, ExpansionGenSym
+	}
+	return "", NotGenSym
+}
+
+// isGenSymCounter reports whether d is a counter as Runtime.GenSym writes
+// it.  The counter starts at one, and only a short number is padded.
+func isGenSymCounter(d string) bool {
+	switch {
+	case len(d) < len(genSymCounterZeros):
+		return false
+	case len(d) == len(genSymCounterZeros):
+		d = strings.TrimLeft(d, "0")
+	}
+	return genSymDecimal(d) != 0
 }
