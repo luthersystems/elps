@@ -2310,9 +2310,45 @@ func (v *LVal) Copy() *LVal {
 	return c.copy(v)
 }
 
+// CopyMap returns a new sorted-map that holds v's entries.  Only the map is
+// copied: the two maps share the values, so Set or Del on one does not
+// change the other, but a write into a shared value shows in both.  It
+// returns an error when v is not a sorted-map (() included), or when a
+// custom Map (NewMapData) fails to list its entries or lists two under keys
+// that a sorted-map treats as one.
+//
+// Use it where Go code changes a few keys of a map it does not own.  It is
+// the copy assoc makes.  LEnv.MapAssoc makes that copy too, but it must set
+// a key, and it refuses when the context is cancelled or the map is above
+// the allocation limit.  A caller that must finish what it started could
+// not use it without a second copy loop to fall back on.  CopyMap therefore
+// makes no context or allocation check and charges no step: a caller that
+// needs them calls LEnv.CheckContext and LEnv.CheckAlloc first.  Copy and
+// LEnv.DeepCopy copy the values as well.
+func (v *LVal) CopyMap() (*LVal, error) {
+	if v.Type != LSortMap {
+		return nil, fmt.Errorf("value is not a sorted-map: %s", v.Type)
+	}
+	data, err := v.copyMapData()
+	if err != nil {
+		return nil, err
+	}
+	if data == nil {
+		// SortedMapFromData(nil) reads as an empty map but refuses every
+		// write, so its copy is an empty map that accepts them.
+		return SortedMap(), nil
+	}
+	if got, want := data.Len(), v.Map().Len(); got != want {
+		// Only a custom Map can hold two keys that a sorted-map treats as
+		// one ("a" and 'a).  LVal.Copy refuses it too.
+		return nil, fmt.Errorf("failed to copy map: %d entries have only %d distinct keys", want, got)
+	}
+	return SortedMapFromData(data), nil
+}
+
 // copyMapData returns a fresh *MapData holding v's entries with the value
 // pointers shared: the map structure is private to the copy, the values are
-// not.  This is what assoc and dissoc build on every call, so the stock
+// not.  This is what assoc, dissoc and CopyMap build on every call, so the stock
 // sorted map is cloned structurally (sortedmap.clone) rather than by
 // enumerating its entries in sorted order and re-inserting them; an
 // embedder map implementation keeps the entries path.
