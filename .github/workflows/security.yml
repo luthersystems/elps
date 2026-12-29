@@ -35,4 +35,4 @@ jobs:
     # Pinned to the commit of v1.3.0, as this repo pins every action
     # (scripts/ci-gates); Dependabot moves it. The actions the called
     # workflow uses still follow luthersystems/.github's v1 tag.
-    uses: luthersystems/.github/.github/workflows/security.yml@0aea43867519298f16cdeb886cac7c7bd2ebe929 # v1.10.2
+    uses: luthersystems/.github/.github/workflows/security.yml@bb254aef0a4f1a7d6937965d82fc06d2c7270209 # v1.14.1
