@@ -29,5 +29,5 @@ jobs:
     with:
       # Lint only the root module: tree-sitter-elps has its own CI.
       go-directories: "."
-      # scripts/ci-gates-test.sh pins every Linux job to this runner.
+      # scripts/ci-gates pins every Linux job to this runner.
       runs-on: ubuntu-24.04-arm

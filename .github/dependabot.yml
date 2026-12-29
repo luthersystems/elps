@@ -13,7 +13,7 @@ version: 2
 # go-tree-sitter, node-addon-api and tree-sitter-cli dependencies were frozen
 # at whatever they were when they were added.
 #
-# scripts/ci-gates-test.sh enforces the rule: it walks the tree for go.mod and
+# scripts/ci-gates enforces the rule: it walks the tree for go.mod and
 # package.json (ignoring vendor/ and node_modules/) and fails if any of them
 # lacks a matching entry below. Adding a module means adding an entry here.
 updates:

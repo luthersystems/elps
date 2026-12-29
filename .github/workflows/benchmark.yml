@@ -522,7 +522,7 @@ jobs:
   #
   # This job has a fixed name and depends on every other job in the workflow,
   # so it is the only name that ever needs to be in the required list. Adding a
-  # job means adding it to `needs:` here -- and scripts/ci-gates-test.sh fails
+  # job means adding it to `needs:` here -- and scripts/ci-gates fails
   # the PR if you don't, so the aggregate cannot silently stop covering
   # something.
   #

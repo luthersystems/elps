@@ -114,7 +114,7 @@ jobs:
     # this lands is cold by construction and the comparison against the 5m27s
     # baseline is only fair from the second run onward.
     #
-    # scripts/ci-gates-test.sh pins this: every Linux `runs-on` in this
+    # scripts/ci-gates pins this: every Linux `runs-on` in this
     # repository must be `ubuntu-24.04-arm`, so a workflow added later on
     # ubuntu-latest fails the gate rather than quietly splitting the fleet.
     # Windows is the deliberate exception -- build-windows below exists FOR
@@ -335,7 +335,7 @@ jobs:
   # suite (Go tests and the lisp test files) on v1 too, plus libjson under the
   # race detector and the elpscheck tag. Tests whose native bytes or errors
   # differ by engine ask libjson.JSONV2EngineForTest. This job is the only
-  # place a workflow may set GOEXPERIMENT (scripts/go-pin-sync-test.py).
+  # place a workflow may set GOEXPERIMENT (scripts/ci-gates, TestOneJobRunsOnJSONv1).
   json-v1:
     name: Tests (JSON v1 engine)
     # ARM: see lint-and-test.
@@ -419,7 +419,7 @@ jobs:
   #
   # This job has a fixed name and depends on every other job in the workflow,
   # so it is the only name that ever needs to be in the required list. Adding a
-  # job means adding it to `needs:` here -- and scripts/ci-gates-test.sh fails
+  # job means adding it to `needs:` here -- and scripts/ci-gates fails
   # the PR if you don't, so the aggregate cannot silently stop covering
   # something.
   #

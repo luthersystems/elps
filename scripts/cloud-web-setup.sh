@@ -47,10 +47,10 @@
 #   (shellcheck)          scripts/ci-gates-test.sh (CI asserts it is present);
 #                         parenthesised so this line is not read as a directive
 #   gh                    Makefile release / release-notes targets
-#   node 20, python3      scripts/*.cjs, scripts/*.py, editors/vscode (both preinstalled)
+#   node 20               scripts/*.cjs, editors/vscode (preinstalled)
 #
 # Preinstalled in the sandbox (do NOT install): Node, Go (may be OLDER than go.mod -- see
-# ensure_go), Python.
+# ensure_go).
 #
 # GOTOOLCHAIN: the VM exports a pin of its own (observed: GOTOOLCHAIN=go1.25.13). Two
 # consequences this script has to handle, both of which were live bugs:
@@ -79,7 +79,7 @@ mkdir -p "$(dirname "$LOG_FILE")" 2>/dev/null || true
 : > "$LOG_FILE" 2>/dev/null || true
 
 # Keep these four in sync with go.mod, .github/workflows/elps.yml and .claude/hooks/session-start.sh.
-GO_VERSION=1.27.5               # copy of go.mod `toolchain` (the repo is not here yet); go-pin-sync-test.py checks it
+GO_VERSION=1.27.5               # copy of go.mod `toolchain` (the repo is not here yet); scripts/ci-gates checks it
 GOLANGCI_VERSION=v2.15.0        # CI pins v2.15.0 (golangci-lint-action); hook pins 2.15.0
 BETTERALIGN_VERSION=v0.14.3     # Makefile `fieldalign-fix`
 GOVULNCHECK_VERSION=v1.8.0      # the shared Security workflow (security.yml)
@@ -385,11 +385,9 @@ install_base_packages() {
   #   bubblewrap  -- codex's sandbox runtime; without it on PATH codex warns on every
   #                  invocation and falls back to its bundled copy.
   #   util-linux  -- `flock`, required by scripts/codex-delegate.sh (normally present).
-  #   python3     -- scripts/*.py and the python3 snippets in ci-gates-test.sh (usually
-  #                  preinstalled; listed so the assumption is explicit).
   # Installed in this single synchronous transaction (not the parallel phase) to avoid
   # dpkg-lock contention with install_apt_extras.
-  log "installing base apt packages (incl. shellcheck, bubblewrap, python3)"
+  log "installing base apt packages (incl. shellcheck, bubblewrap)"
   export DEBIAN_FRONTEND=noninteractive
   # --allow-releaseinfo-change: the base image pre-configures PPAs this repo never installs from
   # (deadsnakes, ondrej/php). When one of them changes its Release metadata a bare
@@ -398,7 +396,7 @@ install_base_packages() {
   timeout "$APT_TIMEOUT" apt-get update -y --allow-releaseinfo-change \
     || log "WARNING: apt-get update failed; trying the install against whatever lists exist"
   timeout "$APT_TIMEOUT" apt-get install -y --no-install-recommends \
-    ca-certificates curl gnupg shellcheck bubblewrap python3 util-linux \
+    ca-certificates curl gnupg shellcheck bubblewrap util-linux \
     || { log "apt-get install of the base packages failed"; return 1; }
 }
 

@@ -97,40 +97,28 @@ fi
 
 # Read the scheduled (worst-case) FUZZTIME, the shard count and the job's
 # timeout-minutes out of the workflow.
-read -r sched_fuzztime shards timeout_minutes < <(python3 - "$WORKFLOW" <<'PY'
-import re
-import sys
+#
+# awk and not a YAML parser, so that this script needs nothing but a shell and
+# Go. It reads only the layout that fuzz.yml has: the keys of the `fuzz` job at
+# four spaces, and the shards as a list on one line. Another layout cannot make
+# the sweep look like it fits. A timeout that is not found is an error below, and
+# shards that are not found count as one, which needs the most time.
+#
+# The scheduled budget is inside a `${{ ... }}` expression, which no YAML parser
+# evaluates either. Its branch for `schedule` is the longest run, and a backstop
+# must cover that one.
+read -r sched_fuzztime shards timeout_minutes < <(awk '
+	/^  [^ #]/ { fuzz = /^  fuzz:/ }
+	fuzz && /^    timeout-minutes: *[0-9]+ *(#.*)?$/ { timeout = $2 }
+	fuzz && /^        shard: *\[[^]]+\]/ { sub(/\].*/, ""); shards = split($0, list, ",") }
+	!sched && match($0, /schedule\047 *&& *\047[0-9]+[smh]\047/) {
+		sched = substr($0, RSTART, RLENGTH - 1)
+		sub(/.*\047/, "", sched)
+	}
+	END { print (sched ? sched : "-"), (shards ? shards : 1), timeout + 0 }
+' "$WORKFLOW")
 
-path = sys.argv[1]
-text = open(path).read()
-
-try:
-    import yaml
-    doc = yaml.safe_load(text)
-except Exception:  # noqa: BLE001 -- fall back to regex below
-    doc = None
-
-shards = 1
-timeout = 0
-if isinstance(doc, dict):
-    job = (doc.get("jobs") or {}).get("fuzz") or {}
-    timeout = int(job.get("timeout-minutes") or 0)
-    matrix = ((job.get("strategy") or {}).get("matrix") or {})
-    entries = matrix.get("shard")
-    if isinstance(entries, list) and entries:
-        shards = len(entries)
-
-# The scheduled budget lives inside a `${{ ... }}` expression, which no YAML
-# parser will evaluate. Pull the branch guarded by `schedule` textually: that
-# is the worst case, and the worst case is the one a backstop must cover.
-m = re.search(r"schedule'\s*&&\s*'([0-9]+[smh])'", text)
-sched = m.group(1) if m else ""
-
-print(sched, shards, timeout)
-PY
-)
-
-if [ -z "${sched_fuzztime:-}" ]; then
+if [ "${sched_fuzztime:--}" = "-" ]; then
 	echo "fuzz-budget-check: could not find the scheduled FUZZTIME in $WORKFLOW" >&2
 	echo "  expected an expression like: github.event_name == 'schedule' && '10m'" >&2
 	exit 2
