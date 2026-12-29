@@ -84,7 +84,7 @@ test-elpscheck:
 # modify-literal-error condition).
 #
 # Wired into .github/workflows/elps.yml immediately after test-elpscheck, so
-# it inherits that step's warm tagged build cache; scripts/ci-gates-test.sh
+# it inherits that step's warm tagged build cache; scripts/ci-gates
 # fails the PR if that wiring disappears.
 .PHONY: bench-elpscheck-smoke
 bench-elpscheck-smoke:
@@ -302,9 +302,14 @@ fuzz-budget-check:
 # or .github/workflows/fuzz.yml — it proves the benchmark regression gate and
 # the fuzz gate can actually FAIL, which is the property that was missing while
 # the benchmark gate sat dead for 473 workflow runs.
+#
+# scripts/ci-gates has the rules for the workflow files, as Go tests. `make test`
+# runs them too, which is how CI does; they are here so that one command covers
+# a change to CI.
 .PHONY: ci-gates-test
 ci-gates-test:
 	bash scripts/ci-gates-test.sh
+	go test ./scripts/ci-gates
 
 # API break gate (#761): Go API (apidiff) and Lisp surface (elps doc --json -l)
 # of this tree against BASE's merge base; intended breaks need a reviewed line

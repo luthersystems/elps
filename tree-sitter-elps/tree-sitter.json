@@ -30,7 +30,7 @@
     "c": true,
     "go": true,
     "node": true,
-    "python": true,
+    "python": false,
     "rust": true,
     "swift": true
   }

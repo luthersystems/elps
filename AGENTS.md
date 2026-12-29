@@ -26,7 +26,7 @@ designed to be embedded within Go applications. Module:
 | `go test -run TestName ./lisp/` | Run a single test |
 | `make static-checks` | golangci-lint with gosec, plus an `elpscheck`-tagged pass (warns if your version differs from CI's) |
 | `make fieldalign-fix` | Reorder struct fields for the fieldalignment gate (uses betteralign — `fieldalignment -fix` deletes field comments) |
-| `make ci-gates-test` | Self-test for the CI gate scripts in `scripts/` |
+| `make ci-gates-test` | Self-test for the CI gate scripts in `scripts/`, and the rules for the workflow files (`scripts/ci-gates`, Go tests that `make test` runs too) |
 | `make api-break-gate` | API break gate vs `BASE` (default `origin/main`; CI runs it; see below) |
 | `make repl` | Build and launch the REPL |
 | `./elps run file.lisp` | Run a lisp file |
@@ -53,7 +53,7 @@ default, and v1, selected by `GOEXPERIMENT=nojsonv2`. A plain `go test` uses
 v2. `make JSON_ENGINE=v1 <target>` runs a target on v1, the engine substrate's
 chaincode is built with today. CI runs everything on v2, and the `json-v1` job
 in `elps.yml` runs `make test` plus libjson's race and elpscheck runs on v1
-(`scripts/go-pin-sync-test.py` keeps it the only job that sets GOEXPERIMENT).
+(`TestOneJobRunsOnJSONv1` in `scripts/ci-gates` keeps it the only job that sets GOEXPERIMENT).
 
 | What | Same on both engines? |
 |------|-----------------------|

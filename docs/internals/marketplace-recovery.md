@@ -39,11 +39,11 @@ Compare raw transport with the SDK result before attributing a failure to the
 client. An SDK-only failure warrants examining
 the locked client's request behavior; neither result justifies rotating secrets.
 
-Local checks (Node and Python with PyYAML, also used by the existing CI guards):
+Local checks (Node and Go), which CI runs too:
 
 ```sh
 node --test scripts/marketplace-diagnostics.test.cjs
-python3 scripts/marketplace-workflow-test.py
+go test ./scripts/ci-gates -run TestManualRunCannotPublish
 ```
 
 ## Recovery requires an explicitly approved publishing operation
