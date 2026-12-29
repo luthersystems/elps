@@ -34,6 +34,7 @@ type job struct {
 	Strategy    any
 	Env         map[string]string
 	Outputs     map[string]string
+	With        map[string]string // the inputs of a reusable workflow
 	id          string
 	Name        string
 	If          string

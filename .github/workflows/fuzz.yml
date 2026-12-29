@@ -264,6 +264,14 @@ jobs:
       - name: Fuzz gate self-test
         run: bash scripts/ci-gates-test.sh
 
+      # The rules for the workflow files. `go test ./...` in elps.yml runs them
+      # too, but those jobs cannot protect their own required check: a PR that
+      # drops them from the `needs:` of "Required: build & test" would fail
+      # here only in jobs that no longer count. This run counts for
+      # "Required: fuzz", so such a PR still cannot merge.
+      - name: Workflow rules
+        run: go test ./scripts/ci-gates
+
       # The complement: ci-gates-test proves the gate can FAIL, this proves it
       # fails for the right REASON. A crasher, a seed-corpus failure, a panic, a
       # signal death and the upstream -fuzztime race (issue #335) must each be

@@ -4,6 +4,7 @@ package cigates
 
 import (
 	"io/fs"
+	"os"
 	"path"
 	"path/filepath"
 	"testing"
@@ -19,7 +20,7 @@ import (
 // instead of listing them.
 func TestDependabotReadsEveryManifest(t *testing.T) {
 	config := read(t, ".github/dependabot.yml")
-	found := manifests(t)
+	found := manifests(t, filepath.Clean(repoPath("")))
 	require.Contains(t, found, manifest{"gomod", "/"}, "the search for manifests is broken")
 	dependabot(t, config, found).requireNone(t)
 
@@ -28,6 +29,14 @@ func TestDependabotReadsEveryManifest(t *testing.T) {
 	delete(found, manifest{"npm", "/new"})
 	delete(found, manifest{"gomod", "/tree-sitter-elps"})
 	dependabot(t, config, found).requireOne(t, "gomod /tree-sitter-elps, but it has no manifest")
+
+	root := t.TempDir()
+	for _, file := range []string{".git", "go.mod", "sub/go.mod", "worktree/.git", "worktree/go.mod"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(root, filepath.Dir(file)), 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(root, file), nil, 0o600))
+	}
+	require.Equal(t, map[manifest]bool{{"gomod", "/"}: true, {"gomod", "/sub"}: true}, manifests(t, root),
+		"the search must skip another checkout and nothing else")
 }
 
 type manifest struct{ ecosystem, dir string }
@@ -35,9 +44,8 @@ type manifest struct{ ecosystem, dir string }
 // ecosystems are the Dependabot names for the manifests of this repository.
 var ecosystems = map[string]string{"go.mod": "gomod", "package.json": "npm"}
 
-func manifests(t *testing.T) map[manifest]bool {
+func manifests(t *testing.T, root string) map[manifest]bool {
 	t.Helper()
-	root := repoPath("")
 	found := map[manifest]bool{}
 	require.NoError(t, filepath.WalkDir(root, func(file string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -47,6 +55,12 @@ func manifests(t *testing.T) map[manifest]bool {
 			switch d.Name() {
 			case "node_modules", "vendor", ".git", "testdata", "build":
 				return filepath.SkipDir // installed or generated, not ours
+			}
+			// A git worktree inside the tree (.claude/worktrees has the ones of
+			// scripts/codex-delegate.sh) is another checkout with the same
+			// manifests. Without this, `make test` fails while one exists.
+			if _, err := os.Stat(filepath.Join(file, ".git")); err == nil && file != root {
+				return filepath.SkipDir
 			}
 			return nil
 		}

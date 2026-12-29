@@ -32,6 +32,7 @@ func TestGoVersionIsOnlyInGoMod(t *testing.T) {
 	const step = "jobs:\n  a:\n    steps:\n      - with: "
 	goVersion(parse(t, "x.yml", step+"{go-version: '1.26.8'}\n")).requireOne(t, "go-version: 1.26.8")
 	goVersion(parse(t, "x.yml", step+"{go-version-file: .go-version}\n")).requireOne(t, "go-version-file: .go-version")
+	goVersion(parse(t, "x.yml", "jobs:\n  a:\n    uses: x\n    with: {go-version: '1.26.8'}\n")).requireOne(t, "go-version: 1.26.8")
 	goVersion(parse(t, "x.yml", "env: {GO_VERSION: '1.26.8'}\n")).requireOne(t, "GO_VERSION")
 	goVersion(parse(t, "x.yml", step+"{go-version: stable}\n")).requireNone(t)
 	goVersion(parse(t, "x.yml", step+"{go-version-file: pr/go.mod}\n")).requireNone(t)
@@ -60,8 +61,13 @@ func goVersion(w *workflow) problems {
 	var p problems
 	p.unless(mentions(&w.root, "GO_VERSION") == 0, "%s has GO_VERSION; use go-version-file", w.file)
 	for _, j := range w.jobs() {
+		// A job that calls a reusable workflow gives it the version directly.
+		inputs := []map[string]string{j.With}
 		for _, s := range j.Steps {
-			version, file := s.With["go-version"], s.With["go-version-file"]
+			inputs = append(inputs, s.With)
+		}
+		for _, with := range inputs {
+			version, file := with["go-version"], with["go-version-file"]
 			p.unless(version == "" || version == "stable" || version == "oldstable",
 				"%s: job %s has go-version: %s; use go-version-file", w.file, j.id, version)
 			p.unless(file == "" || file == "go.mod" || strings.HasSuffix(file, "/go.mod"),
